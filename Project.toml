@@ -1,0 +1,5 @@
+[deps]
+SolarLCT = "8a1d0076-aaef-415e-beb1-9692d7a53e44"
+
+[sources]
+SolarLCT = {path = "packages/SolarLCT"}

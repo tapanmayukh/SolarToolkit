@@ -1,0 +1,10 @@
+# This file is machine-generated - editing it directly is not advised
+
+julia_version = "1.13.4"
+manifest_format = "2.1"
+project_hash = "9c41c31918c175a2e2414f4c84f2af4539d5d6f7"
+
+[[deps.SolarLCT]]
+path = "packages/SolarLCT"
+uuid = "8a1d0076-aaef-415e-beb1-9692d7a53e44"
+version = "0.1.0"
