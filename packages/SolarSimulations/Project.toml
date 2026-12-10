@@ -1,0 +1,7 @@
+name = "SolarSimulations"
+uuid = "848651dc-4413-4bc0-9f90-11e7d8b50f1a"
+version = "0.1.0"
+authors = ["Tapan Mayukh <36451307+tapanmayukh@users.noreply.github.com>"]
+
+[deps]
+Interpolations = "a98d9a8b-a2ab-59e6-89dd-64a1c18fca59"
