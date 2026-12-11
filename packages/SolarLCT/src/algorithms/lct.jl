@@ -1,14 +1,14 @@
 function find_displacement(
-    image1::AbstractMatrix{T},
-    image2::AbstractMatrix{T},
-    weights::AbstractMatrix,
+    image1::AbstractMatrix,
+    image2::AbstractMatrix,
+    weights::AbstractMatrix{R},
     x::Int,
     y::Int,
     search_radius::Int;
     subpixel::Bool = true,
     boundary::Symbol = :truncate,
     correlation::Symbol = :covariance
-) where {T<:AbstractFloat}
+) where {R<:AbstractFloat}
 
     radius_y = size(weights, 1) ÷ 2
     radius_x = size(weights, 2) ÷ 2
@@ -21,11 +21,11 @@ function find_displacement(
         Ny, Nx = size(image1)
 
         if x - margin_x < 1 || x + margin_x > Nx || y - margin_y < 1 || y + margin_y > Ny
-            return T(NaN), T(NaN)
+            return R(NaN), R(NaN)
         end
     end
     
-    max_correlation = -T(Inf)
+    max_correlation = -R(Inf)
     best_dx = 0
     best_dy = 0
 
@@ -65,6 +65,38 @@ function find_displacement(
 end
 
 
+function compute_column!(
+    vx::Matrix{R},
+    vy::Matrix{R},
+    image1::AbstractMatrix,
+    image2::AbstractMatrix,
+    weights::AbstractMatrix{R},
+    params::LCTParameters,
+    x::Int,
+    velocity_scale::R
+) where {R<:AbstractFloat}
+
+    Ny = size(image1, 1)
+
+    for y in 1:Ny
+
+        dx, dy = find_displacement(
+            image1, image2, weights,
+            x, y, params.search_radius;
+            subpixel = params.subpixel,
+            boundary = params.boundary,
+            correlation = params.correlation
+        )
+
+        vx[y, x] = dx * velocity_scale
+        vy[y, x] = dy * velocity_scale
+
+    end
+
+    return nothing
+end
+
+
 function lct(
     image1::AbstractMatrix{T},
     image2::AbstractMatrix{T},
@@ -80,46 +112,23 @@ function lct(
 
     Ny, Nx = size(image1)
 
-    weights = gaussian_kernel(params)
+    R = promote_type(eltype(image1), typeof(params.sigma))
+    work_params = convert_parameters(R, params)
 
-    vx = Matrix{T}(undef, Ny, Nx)
-    vy = Matrix{T}(undef, Ny, Nx)
+    weights = gaussian_kernel(work_params)
 
-    velocity_scale = params.pixel_scale / params.cadence
+    vx = Matrix{R}(undef, Ny, Nx)
+    vy = Matrix{R}(undef, Ny, Nx)
+
+    velocity_scale = work_params.pixel_scale / work_params.cadence
 
     if execution.threaded
         Threads.@threads for x in 1:Nx
-            for y in 1:Ny
-                
-                dx, dy = find_displacement(
-                    image1, image2, weights,
-                    x, y, params.search_radius;
-                    subpixel=params.subpixel,
-                    boundary=params.boundary,
-                    correlation=params.correlation
-                )
-                
-                vx[y, x] = dx * velocity_scale
-                vy[y, x] = dy * velocity_scale
-
-            end
+            compute_column!(vx, vy, image1, image2, weights, work_params, x, velocity_scale)
         end
     else
         for x in 1:Nx
-            for y in 1:Ny
-
-                dx, dy = find_displacement(
-                    image1, image2, weights,
-                    x, y, params.search_radius;
-                    subpixel=params.subpixel,
-                    boundary=params.boundary,
-                    correlation=params.correlation
-                )
-
-                vx[y, x] = dx * velocity_scale
-                vy[y, x] = dy * velocity_scale
-
-            end
+            compute_column!(vx, vy, image1, image2, weights, work_params, x, velocity_scale)
         end
     end
 

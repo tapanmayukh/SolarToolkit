@@ -19,12 +19,17 @@ function local_correlation(
     correlation::Symbol = :covariance
 ) where {T<:AbstractFloat}
 
+    R = T
+
     radius_y = size(weights, 1) ÷ 2
     radius_x = size(weights, 2) ÷ 2
 
-    weight_sum = zero(T)
-    sum1 = zero(T)
-    sum2 = zero(T)
+    weight_sum = zero(R)
+    sum1 = zero(R)
+    sum2 = zero(R)
+    sum1_sq = zero(R)
+    sum2_sq = zero(R)
+    sum12 = zero(R)
 
     for i in -radius_x:radius_x
         for j in -radius_y:radius_y
@@ -44,61 +49,35 @@ function local_correlation(
                 end
             end
 
-            w = weights[j + radius_y + 1, i + radius_x + 1]
+            w = R(weights[j + radius_y + 1, i + radius_x + 1])
+            a = R(image1[y1, x1])
+            b = R(image2[y2, x2])
+
             weight_sum += w
-
-            sum1 += w * image1[y1, x1]
-            sum2 += w * image2[y2, x2]
+            sum1 += w * a
+            sum2 += w * b
+            sum1_sq += w * a^2
+            sum2_sq += w * b^2
+            sum12 += w * a * b
 
         end
     end
 
-    weight_sum > 0 || return -T(Inf)
+    weight_sum > 0 || return -R(Inf)
 
-    mean1 = sum1 / weight_sum
-    mean2 = sum2 / weight_sum
-
-    covariance = zero(T)
-    variance1 = zero(T)
-    variance2 = zero(T)
-
-    for i in -radius_x:radius_x
-        for j in -radius_y:radius_y
-            
-            x1, y1 = x + i, y + j
-            x2, y2 = x1 + dx, y1 + dy
-
-            if boundary == :reflect
-                x1 = reflect_index(x1, size(image1, 2))
-                y1 = reflect_index(y1, size(image1, 1))
-                x2 = reflect_index(x2, size(image2, 2))
-                y2 = reflect_index(y2, size(image2, 1))
-
-            elseif boundary == :truncate
-                if !checkbounds(Bool, image1, y1, x1) ||
-                   !checkbounds(Bool, image2, y2, x2)
-                    continue
-                end
-            end
-
-            w = weights[j + radius_y + 1, i + radius_x + 1]
-
-            a = image1[y1, x1] - mean1
-            b = image2[y2, x2] - mean2
-            
-            covariance += w * a * b
-            variance1 += w * a^2
-            variance2 += w * b^2
-        end
-    end
+    covariance = sum12 - (sum1 * sum2) / weight_sum
 
     if correlation == :covariance
         return covariance / weight_sum
     
     elseif correlation == :normalized
+
+        variance1 = sum1_sq - (sum1^2) / weight_sum
+        variance2 = sum2_sq - (sum2^2) / weight_sum
         
-        denominator = sqrt(variance1 * variance2)
-        denominator > 0 || return -T(Inf)
+        denominator = sqrt(max(zero(R), variance1) * max(zero(R), variance2))
+
+        denominator > 0 || return -R(Inf)
 
         return covariance / denominator
     

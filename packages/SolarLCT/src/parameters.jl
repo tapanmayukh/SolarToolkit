@@ -1,21 +1,65 @@
-Base.@kwdef struct LCTParameters{T<:AbstractFloat}
-    sigma::T = 3.0
-    truncate::T = 3.0
-    search_radius::Int = 5
+struct LCTParameters{T<:AbstractFloat}
+    sigma::T
+    truncate::T
+    search_radius::Int
 
-    pixel_scale::T = 10.0   # km/pixel
-    cadence::T = 1.0        # seconds
+    pixel_scale::T    # km/pixel
+    cadence::T        # seconds
 
-    subpixel::Bool = true
+    subpixel::Bool
 
-    boundary::Symbol = :truncate
-    correlation::Symbol = :covariance
+    boundary::Symbol
+    correlation::Symbol
 end
+
 
 Base.@kwdef struct ExecutionConfig
     backend::Symbol = :cpu
     threaded::Bool = true
 end
+
+
+function LCTParameters(;
+    sigma::Real = 3.0,
+    truncate::Union{Nothing, Real} = nothing,
+    search_radius::Integer = 5,
+    pixel_scale::Union{Nothing, Real} = nothing,
+    cadence::Union{Nothing, Real} = nothing,
+    subpixel::Bool = true,
+    boundary::Symbol = :truncate,
+    correlation::Symbol = :covariance
+)
+    σ = float(sigma)
+    τ = truncate === nothing ? oftype(σ, 3) : float(truncate)
+    p = pixel_scale === nothing ? oftype(σ, 10) : float(pixel_scale)
+    c = cadence === nothing ? oftype(σ, 1) : float(cadence)
+
+    T = promote_type(typeof(σ), typeof(τ), typeof(p), typeof(c))
+
+    return LCTParameters{T}(
+        T(σ), T(τ), Int(search_radius), T(p), T(c), subpixel, boundary, correlation
+    )
+end
+
+
+function convert_parameters(
+    ::Type{T},
+    params::LCTParameters
+) where {T<:AbstractFloat}
+    
+    return LCTParameters{T}(
+        T(params.sigma),
+        T(params.truncate),
+        params.search_radius,
+        T(params.pixel_scale),
+        T(params.cadence),
+        params.subpixel,
+        params.boundary,
+        params.correlation
+    )
+    
+end
+
 
 function window_radius(params::LCTParameters)
     return ceil(Int, params.sigma * params.truncate)

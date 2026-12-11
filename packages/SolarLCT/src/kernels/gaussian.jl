@@ -1,4 +1,4 @@
-function gaussian_kernel(params::LCTParameters{T}) where {T<:AbstractFloat}
+function gaussian_kernel(params::LCTParameters{T}) where {T}
     radius = window_radius(params)
     size = window_size(params)
     
