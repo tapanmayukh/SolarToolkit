@@ -65,38 +65,6 @@ function find_displacement(
 end
 
 
-function compute_column!(
-    vx::Matrix{R},
-    vy::Matrix{R},
-    image1::AbstractMatrix,
-    image2::AbstractMatrix,
-    weights::AbstractMatrix{R},
-    params::LCTParameters,
-    x::Int,
-    velocity_scale::R
-) where {R<:AbstractFloat}
-
-    Ny = size(image1, 1)
-
-    for y in 1:Ny
-
-        dx, dy = find_displacement(
-            image1, image2, weights,
-            x, y, params.search_radius;
-            subpixel = params.subpixel,
-            boundary = params.boundary,
-            correlation = params.correlation
-        )
-
-        vx[y, x] = dx * velocity_scale
-        vy[y, x] = dy * velocity_scale
-
-    end
-
-    return nothing
-end
-
-
 function lct(
     image1::AbstractMatrix{T},
     image2::AbstractMatrix{T},
@@ -110,27 +78,11 @@ function lct(
 
     execution.backend == :cpu || throw(ArgumentError("Only the CPU backend is currently implemented."))
 
-    Ny, Nx = size(image1)
-
     R = promote_type(eltype(image1), typeof(params.sigma))
     work_params = convert_parameters(R, params)
 
     weights = gaussian_kernel(work_params)
 
-    vx = Matrix{R}(undef, Ny, Nx)
-    vy = Matrix{R}(undef, Ny, Nx)
+    return execute_lct(execution.backed, image1, image2, weights, work_params, execution)
 
-    velocity_scale = work_params.pixel_scale / work_params.cadence
-
-    if execution.threaded
-        Threads.@threads for x in 1:Nx
-            compute_column!(vx, vy, image1, image2, weights, work_params, x, velocity_scale)
-        end
-    else
-        for x in 1:Nx
-            compute_column!(vx, vy, image1, image2, weights, work_params, x, velocity_scale)
-        end
-    end
-
-    return vx, vy
 end

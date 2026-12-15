@@ -2,3 +2,13 @@ name = "SolarLCT"
 uuid = "8a1d0076-aaef-415e-beb1-9692d7a53e44"
 version = "0.1.0"
 authors = ["Tapan Mayukh <36451307+tapanmayukh@users.noreply.github.com>"]
+
+[weakdeps]
+CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
+
+[extensions]
+SolarLCTCUDAExt = "CUDA"
+
+[compat]
+julia = "1.9"
+CUDA = "5, 6"

@@ -6,21 +6,16 @@ include("parameters.jl")
 include("kernels/gaussian.jl")
 include("kernels/correlation.jl")
 
-include("algorithms/lct.jl")
 include("interpolation/subpixel.jl")
 
+include("backends/cpu.jl")
+include("backends/hybrid.jl")
+
+include("algorithms/lct.jl")
+
+export AbstractBackend, CPUBackend, GPUBackend, HybridBackend
+
 export LCTParameters, ExecutionConfig
-
-export window_radius, window_size, validate_parameters
-
-export gaussian_kernel
-
-export local_correlation
-
-export find_displacement
-
-export quadratic_peak
-
 export lct
 
 end

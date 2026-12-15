@@ -1,0 +1,11 @@
+abstract type AbstractBackend end
+
+struct CPUBackend <: AbstractBackend end
+struct GPUBackend <: AbstractBackend end
+struct HybridBackend <: AbstractBackend end
+
+Base.@kwdef struct ExecutionConfig
+    backend::AbstractBackend = CPUBackend()
+    cpu_threaded::Bool = true
+    cpu_fraction::Float64 = 0.5
+end

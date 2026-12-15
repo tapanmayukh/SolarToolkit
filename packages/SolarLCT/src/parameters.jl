@@ -13,12 +13,6 @@ struct LCTParameters{T<:AbstractFloat}
 end
 
 
-Base.@kwdef struct ExecutionConfig
-    backend::Symbol = :cpu
-    threaded::Bool = true
-end
-
-
 function LCTParameters(;
     sigma::Real = 3.0,
     truncate::Union{Nothing, Real} = nothing,
