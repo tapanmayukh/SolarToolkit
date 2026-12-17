@@ -69,8 +69,12 @@ end
                 x2 = reflect_index(x2, Nx)
                 y2 = reflect_index(y2, Ny)
             
-            elseif boundary == 1
+            elseif boundary == 1 || boundary == 2
                 if x1 < 1 || x1 > Nx || y1 < 1 || y1 > Ny || x2 < 1 || x2 > Nx || y2 < 1 || y2 > Ny
+                    if boundary == 2
+                        return -R(Inf), zero(R), zero(R), zero(R)
+                    end
+
                     continue
                 end
             end
@@ -181,17 +185,22 @@ function displacement_kernel!(
 
     if subpixel && isfinite(max_correlation) && abs(best_dx) < search_radius && abs(best_dy) < search_radius
 
-        neighbourhood = ntuple(9) do k
-            ox = mod(k - 1, 3) - 1
-            oy = div(k - 1, 3) - 1
+        C = (
+            correlation_at(correlations, x, y, best_dx - 1, best_dy - 1, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx, best_dy - 1, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx + 1, best_dy - 1, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx - 1, best_dy, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx, best_dy, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx + 1, best_dy, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx - 1, best_dy + 1, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx, best_dy + 1, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx + 1, best_dy + 1, search_radius, nshift)
+        )
 
-            correlation_at(correlations, x, y, best_dx + ox, best_dy + oy, search_radius, nshift)
-        end
+        if isfinite(C[1]) && isfinite(C[2]) && isfinite(C[3]) && isfinite(C[4]) &&
+            isfinite(C[5]) && isfinite(C[6]) && isfinite(C[7]) && isfinite(C[8]) && isfinite(C[9])
 
-        if isfinite(neighbourhood[1]) && isfinite(neighbourhood[2]) && isfinite(neighbourhood[3]) && isfinite(neighbourhood[4]) &&
-            isfinite(neighbourhood[5]) && isfinite(neighbourhood[6]) && isfinite(neighbourhood[7]) && isfinite(neighbourhood[8]) && isfinite(neighbourhood[9])
-
-            sub_dx, sub_dy = quadratic_peak_gpu(neighbourhood)
+            sub_dx, sub_dy = quadratic_peak_gpu(C)
         end
     end
 
@@ -448,7 +457,7 @@ function execute_lct(
     elseif execution.gpu_algorithm == :two_stage
         
         nshift = 2 * params.search_radius + 1
-        d_correlations = CUDA.CuArray{R}(undef, nshift, nshift, Ny, Nx)
+        d_correlations = CUDA.CuArray{R}(undef, nshift * nshift, Ny, Nx)
 
         gpu_local_correlations!(
             d_correlations,

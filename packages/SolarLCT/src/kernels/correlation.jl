@@ -37,7 +37,7 @@ function local_correlation(
             x1, y1 = x + i, y + j
             x2, y2 = x1 + dx, y1 + dy
 
-            if boundary == :reflect_index
+            if boundary == :reflect
                 x1 = reflect_index(x1, size(image1, 2))
                 y1 = reflect_index(y1, size(image1, 1))
                 x2 = reflect_index(x2, size(image2, 2))
