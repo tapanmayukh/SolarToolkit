@@ -37,19 +37,19 @@ function execute_lct(
     execution::ExecutionConfig
 ) where {R<:AbstractFloat}
 
-    Ny, Nx = size(image1)
+    image_height, image_width = size(image1)
 
-    vx = Matrix{R}(undef, Ny, Nx)
-    vy = Matrix{R}(undef, Ny, Nx)
+    vx = Matrix{R}(undef, image_height, image_width)
+    vy = Matrix{R}(undef, image_height, image_width)
 
     velocity_scale = params.pixel_scale / params.cadence
 
     if execution.cpu_threaded
-        Threads.@threads for x in 1:Nx
+        Threads.@threads for x in 1:image_width
             compute_column!(vx, vy, image1, image2, weights, params, x, velocity_scale)
         end
     else
-        for x in 1:Nx
+        for x in 1:image_width
             compute_column!(vx, vy, image1, image2, weights, params, x, velocity_scale)
         end
     end

@@ -18,9 +18,9 @@ function find_displacement(
         margin_x = radius_x + search_radius
         margin_y = radius_y + search_radius
 
-        Ny, Nx = size(image1)
+        image_height, image_width = size(image1)
 
-        if x - margin_x < 1 || x + margin_x > Nx || y - margin_y < 1 || y + margin_y > Ny
+        if x - margin_x < 1 || x + margin_x > image_width || y - margin_y < 1 || y + margin_y > image_height
             return R(NaN), R(NaN)
         end
     end
@@ -32,10 +32,10 @@ function find_displacement(
     for dx in -search_radius:search_radius
         for dy in -search_radius:search_radius
 
-            value = local_correlation(image1, image2, weights, x, y, dx, dy; boundary=boundary, correlation=correlation)
+            correlation_value = local_correlation(image1, image2, weights, x, y, dx, dy; boundary=boundary, correlation=correlation)
 
-            if value > max_correlation
-                max_correlation = value
+            if correlation_value > max_correlation
+                max_correlation = correlation_value
                 best_dx = dx
                 best_dy = dy
             end
@@ -48,7 +48,7 @@ function find_displacement(
 
     if subpixel && abs(best_dx) < search_radius && abs(best_dy) < search_radius
         
-        C = (
+        neighbourhood = (
             local_correlation(image1, image2, weights, x, y, best_dx-1, best_dy-1; boundary=boundary, correlation=correlation),
             local_correlation(image1, image2, weights, x, y, best_dx, best_dy-1; boundary=boundary, correlation=correlation),
             local_correlation(image1, image2, weights, x, y, best_dx+1, best_dy-1; boundary=boundary, correlation=correlation),
@@ -60,8 +60,8 @@ function find_displacement(
             local_correlation(image1, image2, weights, x, y, best_dx+1, best_dy+1; boundary=boundary, correlation=correlation)
         )
 
-        if all(isfinite, C)
-            sub_dx, sub_dy = quadratic_peak(C)
+        if all(isfinite, neighbourhood)
+            sub_dx, sub_dy = quadratic_peak(neighbourhood)
             best_dx += sub_dx
             best_dy += sub_dy
         end
@@ -81,8 +81,6 @@ function lct(
     validate_parameters(params)
 
     size(image1) == size(image2) || throw(ArgumentError("Input images must have identical dimensions."))
-
-    # execution.backend == :cpu || throw(ArgumentError("Only the CPU backend is currently implemented."))
 
     R = promote_type(eltype(image1), typeof(params.sigma))
     work_params = convert_parameters(R, params)

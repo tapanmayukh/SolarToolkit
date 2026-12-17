@@ -23,15 +23,15 @@ function LCTParameters(;
     boundary::Symbol = :truncate,
     correlation::Symbol = :covariance
 )
-    σ = float(sigma)
-    τ = truncate === nothing ? oftype(σ, 3) : float(truncate)
-    p = pixel_scale === nothing ? oftype(σ, 10) : float(pixel_scale)
-    c = cadence === nothing ? oftype(σ, 1) : float(cadence)
+    sigma_value = float(sigma)
+    truncate_value = truncate === nothing ? oftype(sigma_value, 3) : float(truncate)
+    pixel_scale_value = pixel_scale === nothing ? oftype(sigma_value, 10) : float(pixel_scale)
+    cadence_value = cadence === nothing ? oftype(sigma_value, 1) : float(cadence)
 
-    T = promote_type(typeof(σ), typeof(τ), typeof(p), typeof(c))
+    T = promote_type(typeof(sigma_value), typeof(truncate_value), typeof(pixel_scale_value), typeof(cadence_value))
 
     return LCTParameters{T}(
-        T(σ), T(τ), Int(search_radius), T(p), T(c), subpixel, boundary, correlation
+        T(sigma_value), T(truncate_value), Int(search_radius), T(pixel_scale_value), T(cadence_value), subpixel, boundary, correlation
     )
 end
 
@@ -66,26 +66,19 @@ end
 
 function validate_parameters(params::LCTParameters)
 
-    params.sigma > 0 ||
-        throw(ArgumentError("sigma must be positive"))
+    params.sigma > 0 || throw(ArgumentError("sigma must be positive"))
 
-    params.truncate > 0 ||
-        throw(ArgumentError("truncate must be positive"))
+    params.truncate > 0 || throw(ArgumentError("truncate must be positive"))
 
-    params.search_radius >= 1 ||
-        throw(ArgumentError("search_radius must be at least 1"))
+    params.search_radius >= 1 || throw(ArgumentError("search_radius must be at least 1"))
 
-    params.pixel_scale > 0 ||
-        throw(ArgumentError("pixel_scale must be positive"))
+    params.pixel_scale > 0 || throw(ArgumentError("pixel_scale must be positive"))
 
-    params.cadence > 0 ||
-        throw(ArgumentError("cadence must be positive"))
+    params.cadence > 0 || throw(ArgumentError("cadence must be positive"))
 
-    params.boundary in (:truncate, :nan, :reflect) ||
-        throw(ArgumentError("Unsupported boundary mode"))
+    params.boundary in (:truncate, :nan, :reflect) || throw(ArgumentError("Unsupported boundary mode"))
 
-    params.correlation in (:covariance, :normalized) ||
-        throw(ArgumentError("Unsupported correlation mode"))
+    params.correlation in (:covariance, :normalized) || throw(ArgumentError("Unsupported correlation mode"))
 
     return nothing
 end

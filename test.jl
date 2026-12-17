@@ -11,7 +11,7 @@ Random.seed!(42)
 # ------------------------------------------------------------
 
 function bilinear_sample(image, x, y)
-    Ny, Nx = size(image)
+    image_height, Nx = size(image)
 
     x0 = floor(Int, x)
     y0 = floor(Int, y)
@@ -21,8 +21,8 @@ function bilinear_sample(image, x, y)
 
     x0 = clamp(x0, 1, Nx)
     x1 = clamp(x1, 1, Nx)
-    y0 = clamp(y0, 1, Ny)
-    y1 = clamp(y1, 1, Ny)
+    y0 = clamp(y0, 1, image_height)
+    y1 = clamp(y1, 1, image_height)
 
     tx = x - floor(x)
     ty = y - floor(y)
@@ -30,12 +30,12 @@ function bilinear_sample(image, x, y)
     return (1 - tx) * (1 - ty) * image[y0, x0] + tx * (1 - ty) * image[y0, x1] + (1 - tx) * ty * image[y1, x0] + tx * ty * image[y1, x1]
 end
 
-function make_shifted_images(Ny, Nx, dy, dx)
+function make_shifted_images(image_height, Nx, dy, dx)
 
-    image1 = randn(Float32, Ny, Nx)
-    image2 = Matrix{Float32}(undef, Ny, Nx)
+    image1 = randn(Float32, image_height, Nx)
+    image2 = Matrix{Float32}(undef, image_height, Nx)
 
-    for x in 1:Nx, y in 1:Ny
+    for x in 1:Nx, y in 1:image_height
         image2[y, x] = bilinear_sample(image1, x - dx, y - dy)
     end
 
@@ -107,7 +107,7 @@ end
 
 @testset "SolarLCT GPU correctness" begin
     
-    Ny, Nx = 128, 128
+    image_height, Nx = 128, 128
 
     test_cases = [
         (dx=2.0, dy=-3.0, subpixel=false, boundary=:nan, correlation=:covariance),
@@ -122,7 +122,7 @@ end
 
         println("\nTest case $case_number: $case")
 
-        image1, image2 = make_shifted_images(Ny, Nx, case.dy, case.dx)
+        image1, image2 = make_shifted_images(image_height, Nx, case.dy, case.dx)
 
         params = LCTParameters(
             sigma = 2.0f0,
@@ -191,74 +191,74 @@ end
 # Benchmarking
 # ------------------------------------------------------------
 
-# function benchmark_lct(image1, image2, params, config; warmup=3, repetitions=7)
+function benchmark_lct(image1, image2, params, config; warmup=3, repetitions=7)
 
-#     for _ in 1:warmup
-#         lct(image1, image2, params; execution = config)
-#         CUDA.synchronize()
-#     end
+    for _ in 1:warmup
+        lct(image1, image2, params; execution = config)
+        CUDA.synchronize()
+    end
 
-#     times = Float64[]
+    times = Float64[]
 
-#     for _ in 1:repetitions
-#         GC.gc()
+    for _ in 1:repetitions
+        GC.gc()
 
-#         CUDA.synchronize()
-#         elapsed = @elapsed begin
-#             lct(image1, image2, params; execution = config)
-#             CUDA.synchronize()
-#         end
+        CUDA.synchronize()
+        elapsed = @elapsed begin
+            lct(image1, image2, params; execution = config)
+            CUDA.synchronize()
+        end
 
-#         push!(times, elapsed)
-#     end
+        push!(times, elapsed)
+    end
 
-#     return median(times), minimum(times)
-# end
+    return median(times), minimum(times)
+end
 
-# println("\n\n===============================")
-# println("GPU PERFORMANCE BENCHMARK")
-# println("===============================")
+println("\n\n===============================")
+println("GPU PERFORMANCE BENCHMARK")
+println("===============================")
 
-# benchmark_sizes = [
-#     (400, 400),
-#     (1200, 1200)
-# ]
+benchmark_sizes = [
+    (400, 400),
+    (1200, 1200)
+]
 
-# search_radii = [3, 5]
+search_radii = [3, 5]
 
-# for (Ny, Nx) in benchmark_sizes
+for (Ny, Nx) in benchmark_sizes
 
-#     println("\nImage size: $(Ny) × $(Nx)")
+    println("\nImage size: $(Ny) × $(Nx)")
     
-#     image1 = randn(Float32, Ny, Nx)
-#     image2 = circshift(image1, (-1, 1))
+    image1 = randn(Float32, Ny, Nx)
+    image2 = circshift(image1, (-1, 1))
 
-#     for radius in search_radii
+    for radius in search_radii
 
-#         params = LCTParameters(
-#             sigma = 2.0f0,
-#             truncate = 3.0f0,
-#             search_radius = radius,
-#             pixel_scale = 27.0f0,
-#             cadence = 15.0f0,
-#             subpixel = true,
-#             boundary = :nan,
-#             correlation = :covariance
-#         )
+        params = LCTParameters(
+            sigma = 2.0f0,
+            truncate = 3.0f0,
+            search_radius = radius,
+            pixel_scale = 27.0f0,
+            cadence = 15.0f0,
+            subpixel = true,
+            boundary = :nan,
+            correlation = :covariance
+        )
 
-#         println("\nSearch radius: $radius")
+        println("\nSearch radius: $radius")
 
-#         fused_median, fused_minimum = benchmark_lct(image1, image2, params, fused_config)
-#         two_stage_median, two_stage_minimum = benchmark_lct(image1, image2, params, two_stage_config)
+        fused_median, fused_minimum = benchmark_lct(image1, image2, params, fused_config)
+        two_stage_median, two_stage_minimum = benchmark_lct(image1, image2, params, two_stage_config)
 
-#         println("\tFused:")
-#         println("\t\tMedian: $(round(fused_median, digits=4)) s")
-#         println("\t\tMinimum: $(round(fused_minimum, digits=4)) s")
+        println("\tFused:")
+        println("\t\tMedian: $(round(fused_median, digits=4)) s")
+        println("\t\tMinimum: $(round(fused_minimum, digits=4)) s")
 
-#         println("\tTwo-stage:")
-#         println("\t\tMedian: $(round(two_stage_median, digits=4)) s")
-#         println("\t\tMinimum: $(round(two_stage_minimum, digits=4)) s")
+        println("\tTwo-stage:")
+        println("\t\tMedian: $(round(two_stage_median, digits=4)) s")
+        println("\t\tMinimum: $(round(two_stage_minimum, digits=4)) s")
 
-#         println("\tSpeed ration (two-stage / fused): $(round(two_stage_median / fused_median, digits=4))×")
-#     end
-# end
+        println("\tSpeed ration (two-stage / fused): $(round(two_stage_median / fused_median, digits=4))×")
+    end
+end

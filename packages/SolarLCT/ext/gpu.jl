@@ -4,8 +4,6 @@ function prepare_gpu_data(
     weights::AbstractMatrix{R}
 ) where {R<:AbstractFloat}
 
-    CUDA.functional() || throw(ArgumentError("CUDA is not functional on this system."))
-
     d_image1 = CUDA.CuArray{R}(image1)
     d_image2 = CUDA.CuArray{R}(image2)
     d_weights = CUDA.CuArray(weights)
@@ -15,22 +13,25 @@ function prepare_gpu_data(
 end
 
 
-@inline function reflect_index(i, n)
-    n == 1 && return 1
+@inline function reflect_index(index::Int, dimension::Int)
+    dimension == 1 && return 1
 
-    period = 2 * n - 2
-    k = mod(i - 1, period)
+    period = 2 * dimension
+    wrapped_index = mod(index - 1, period)
 
-    return k < n ? k + 1 : period - k + 1
+    return wrapped_index < dimension ? wrapped_index + 1 : period - wrapped_index
 end
 
 
 @inline function correlation_at(
     correlations,
-    x, y, dx, dy,
-    radius, nshift
+    x::Int,
+    y::Int,
+    dx::Int,
+    dy::Int,
+    radius::Int,
+    nshift::Int
 )
-
     s = (dx + radius) * nshift + (dy + radius) + 1
     return correlations[s, y, x]
 
@@ -48,13 +49,13 @@ end
 )
     R = eltype(image1)
 
-    Ny, Nx = size(image1)
+    image_height, image_width = size(image1)
 
     weight_sum = zero(R)
     sum1 = zero(R)
     sum2 = zero(R)
-    sum1_sq = zero(R)
-    sum2_sq = zero(R)
+    sum1_squared = zero(R)
+    sum2_squared = zero(R)
     sum12 = zero(R)
 
     for i in -radius_x:radius_x
@@ -64,13 +65,13 @@ end
             x2, y2 = x1 + dx, y1 + dy
 
             if boundary == 3
-                x1 = reflect_index(x1, Nx)
-                y1 = reflect_index(y1, Ny)
-                x2 = reflect_index(x2, Nx)
-                y2 = reflect_index(y2, Ny)
+                x1 = reflect_index(x1, image_width)
+                y1 = reflect_index(y1, image_height)
+                x2 = reflect_index(x2, image_width)
+                y2 = reflect_index(y2, image_height)
             
             elseif boundary == 1 || boundary == 2
-                if x1 < 1 || x1 > Nx || y1 < 1 || y1 > Ny || x2 < 1 || x2 > Nx || y2 < 1 || y2 > Ny
+                if x1 < 1 || x1 > image_width || y1 < 1 || y1 > image_height || x2 < 1 || x2 > image_width || y2 < 1 || y2 > image_height
                     if boundary == 2
                         return -R(Inf), zero(R), zero(R), zero(R)
                     end
@@ -79,17 +80,17 @@ end
                 end
             end
 
-            w = weights[j + radius_y + 1, i + radius_x + 1]
+            weight = weights[j + radius_y + 1, i + radius_x + 1]
 
-            a = image1[y1, x1]
-            b = image2[y2, x2]
+            value1 = image1[y1, x1]
+            value2 = image2[y2, x2]
 
-            weight_sum += w
-            sum1 += w * a
-            sum2 += w * b
-            sum1_sq += w * a * a
-            sum2_sq += w * b * b
-            sum12 += w * a * b
+            weight_sum += weight
+            sum1 += weight * value1
+            sum2 += weight * value2
+            sum1_squared += weight * value1 * value1
+            sum2_squared += weight * value2 * value2
+            sum12 += weight * value1 * value2
         end
     end
 
@@ -98,8 +99,8 @@ end
     end
 
     covariance = sum12 - (sum1 * sum2) / weight_sum
-    variance1 = sum1_sq - (sum1 * sum1) / weight_sum
-    variance2 = sum2_sq - (sum2 * sum2) / weight_sum
+    variance1 = sum1_squared - (sum1 * sum1) / weight_sum
+    variance2 = sum2_squared - (sum2 * sum2) / weight_sum
 
     return covariance, variance1, variance2, weight_sum
 end
@@ -132,141 +133,34 @@ end
 end
 
 
-function displacement_kernel!(
-    dx_map, dy_map,
-    correlations,
-    Ny::Int, Nx::Int,
-    search_radius::Int,
-    boundary::Int,
-    subpixel::Bool
-)
+@inline function quadratic_peak_gpu(correlation_values::NTuple{9, R}) where {R<:AbstractFloat}
 
-    R = eltype(dx_map)
+    center = correlation_values[5]
 
-    idx = (CUDA.blockIdx().x - 1) * CUDA.blockDim().x + CUDA.threadIdx().x
-    total = Ny * Nx
+    coefficient_xx = (correlation_values[6] + correlation_values[4] - 2 * center) / 2
+    coefficient_yy = (correlation_values[8] + correlation_values[2] - 2 * center) / 2
+    coefficient_xy = (correlation_values[9] - correlation_values[7] - correlation_values[3] + correlation_values[1]) / 4
+    coefficient_x  = (correlation_values[6] - correlation_values[4]) / 2
+    coefficient_y  = (correlation_values[8] - correlation_values[2]) / 2
 
-    if idx > total
-        return
-    end
+    hessian_xx = 2 * coefficient_xx
+    hessian_yy = 2 * coefficient_yy
 
-    y = mod(idx - 1, Ny) + 1
-    x = div(idx - 1, Ny) + 1
+    determinant = hessian_xx * hessian_yy - coefficient_xy * coefficient_xy
 
-    if boundary == 2
-        if !isfinite(correlations[1, y, x])
-            dx_map[y, x] = R(NaN)
-            dy_map[y, x] = R(NaN)
-            return
-        end
-    end
-
-    nshift = 2 * search_radius + 1
-
-    max_correlation = -R(Inf)
-    best_dx = 0
-    best_dy = 0
-
-    for ox in -search_radius:search_radius
-        for oy in -search_radius:search_radius
-
-            value = correlation_at(correlations, x, y, ox, oy, search_radius, nshift)
-
-            if value > max_correlation
-                max_correlation = value
-                best_dx = ox
-                best_dy = oy
-            end
-        end
-    end
-
-    sub_dx = zero(R)
-    sub_dy = zero(R)
-
-    if subpixel && isfinite(max_correlation) && abs(best_dx) < search_radius && abs(best_dy) < search_radius
-
-        C = (
-            correlation_at(correlations, x, y, best_dx - 1, best_dy - 1, search_radius, nshift),
-            correlation_at(correlations, x, y, best_dx, best_dy - 1, search_radius, nshift),
-            correlation_at(correlations, x, y, best_dx + 1, best_dy - 1, search_radius, nshift),
-            correlation_at(correlations, x, y, best_dx - 1, best_dy, search_radius, nshift),
-            correlation_at(correlations, x, y, best_dx, best_dy, search_radius, nshift),
-            correlation_at(correlations, x, y, best_dx + 1, best_dy, search_radius, nshift),
-            correlation_at(correlations, x, y, best_dx - 1, best_dy + 1, search_radius, nshift),
-            correlation_at(correlations, x, y, best_dx, best_dy + 1, search_radius, nshift),
-            correlation_at(correlations, x, y, best_dx + 1, best_dy + 1, search_radius, nshift)
-        )
-
-        if isfinite(C[1]) && isfinite(C[2]) && isfinite(C[3]) && isfinite(C[4]) &&
-            isfinite(C[5]) && isfinite(C[6]) && isfinite(C[7]) && isfinite(C[8]) && isfinite(C[9])
-
-            sub_dx, sub_dy = quadratic_peak_gpu(C)
-        end
-    end
-
-    dx_map[y, x] = R(best_dx) + sub_dx
-    dy_map[y, x] = R(best_dy) + sub_dy
-
-    return
-
-end
-
-
-@inline function quadratic_peak_gpu(C::NTuple{9, R}) where {R}
-
-    a = (C[6] + C[4] - 2 * C[5]) / 2
-    b = (C[8] + C[2] - 2 * C[5]) / 2
-    c = (C[9] - C[7] - C[3] + C[1]) / 4
-    d = (C[6] - C[4]) / 2
-    e = (C[8] - C[2]) / 2
-
-    h11 = 2 * a
-    h22 = 2 * b
-
-    determinant = h11 * h22 - c * c
-
-    if h11 >= 0 || determinant <= 0
+    if hessian_xx >= 0 || determinant <= 0
         return zero(R), zero(R)
     end
 
-    u = (c * e - h22 * d) / determinant
-    v = (c * d - h11 * e) / determinant
+    offset_x = (coefficient_xy * coefficient_y - hessian_yy * coefficient_x) / determinant
+    offset_y = (coefficient_xy * coefficient_x - hessian_xx * coefficient_y) / determinant
 
-    if !isfinite(u) || !isfinite(v) || abs(u) > 1 || abs(v) > 1
+    if !isfinite(offset_x) || !isfinite(offset_y) || abs(offset_x) > 1 || abs(offset_y) > 1
         return zero(R), zero(R)
     end
 
-    return u, v
+    return offset_x, offset_y
 
-end
-
-
-function gpu_displacements!(
-    dx_map,
-    dy_map,
-    correlations,
-    params::SolarLCT.LCTParameters
-)
-
-    Ny, Nx = size(dx_map)
-
-    boundary = params.boundary == :truncate ? 1 : (params.boundary == :nan ? 2 : 3)
-
-    threads = 256
-    blocks = cld(Ny * Nx, threads)
-
-    CUDA.@cuda threads=threads blocks=blocks displacement_kernel!(
-        dx_map,
-        dy_map,
-        correlations,
-        Ny,
-        Nx,
-        params.search_radius,
-        boundary,
-        params.subpixel
-    )
-
-    return dx_map, dy_map
 end
 
 
@@ -275,8 +169,8 @@ function local_correlation_kernel!(
     image1,
     image2,
     weights,
-    Nx::Int,
-    Ny::Int,
+    image_width::Int,
+    image_height::Int,
     radius_x::Int,
     radius_y::Int,
     search_radius::Int,
@@ -288,7 +182,7 @@ function local_correlation_kernel!(
     idx = (CUDA.blockIdx().x - 1) * CUDA.blockDim().x + CUDA.threadIdx().x
 
     nshift = 2 * search_radius + 1
-    total = nshift * nshift * Ny * Nx
+    total = nshift * nshift * image_height * image_width
 
     if idx > total
         return
@@ -297,8 +191,8 @@ function local_correlation_kernel!(
     s = mod(idx - 1, nshift * nshift) + 1
     pixel = div(idx - 1, nshift * nshift)
 
-    y = mod(pixel, Ny) + 1
-    x = div(pixel, Ny) + 1
+    y = mod(pixel, image_height) + 1
+    x = div(pixel, image_height) + 1
 
     dy = mod(s - 1, nshift) - search_radius
     dx = div(s - 1, nshift) - search_radius
@@ -307,7 +201,7 @@ function local_correlation_kernel!(
         margin_x = radius_x + search_radius
         margin_y = radius_y + search_radius
 
-        if x - margin_x < 1 || x + margin_x > Nx || y - margin_y < 1 || y + margin_y > Ny
+        if x - margin_x < 1 || x + margin_x > image_width || y - margin_y < 1 || y + margin_y > image_height
             
             correlations[s, y, x] = R(NaN)
             return
@@ -318,8 +212,8 @@ function local_correlation_kernel!(
     weight_sum = zero(R)
     sum1 = zero(R)
     sum2 = zero(R)
-    sum1_sq = zero(R)
-    sum2_sq = zero(R)
+    sum1_squared = zero(R)
+    sum2_squared = zero(R)
     sum12 = zero(R)
 
     for i in -radius_x:radius_x
@@ -329,28 +223,28 @@ function local_correlation_kernel!(
             x2, y2 = x1 + dx, y1 + dy
 
             if boundary == 3
-                x1 = reflect_index(x1, Nx)
-                y1 = reflect_index(y1, Ny)
-                x2 = reflect_index(x2, Nx)
-                y2 = reflect_index(y2, Ny)
+                x1 = reflect_index(x1, image_width)
+                y1 = reflect_index(y1, image_height)
+                x2 = reflect_index(x2, image_width)
+                y2 = reflect_index(y2, image_height)
             
             elseif boundary == 1
-                if x1 < 1 || x1 > Nx || y1 < 1 || y1 > Ny || x2 < 1 || x2 > Nx || y2 < 1 || y2 > Ny
+                if x1 < 1 || x1 > image_width || y1 < 1 || y1 > image_height || x2 < 1 || x2 > image_width || y2 < 1 || y2 > image_height
                     continue
                 end
             end
 
-            w = weights[j + radius_y + 1, i + radius_x + 1]
+            weight = weights[j + radius_y + 1, i + radius_x + 1]
 
-            a = image1[y1, x1]
-            b = image2[y2, x2]
+            value1 = image1[y1, x1]
+            value2 = image2[y2, x2]
 
-            weight_sum += w
-            sum1 += w * a
-            sum2 += w * b
-            sum1_sq += w * a * a
-            sum2_sq += w * b * b
-            sum12 += w * a * b
+            weight_sum += weight
+            sum1 += weight * value1
+            sum2 += weight * value2
+            sum1_squared += weight * value1 * value1
+            sum2_squared += weight * value2 * value2
+            sum12 += weight * value1 * value2
         end
     end
 
@@ -362,8 +256,8 @@ function local_correlation_kernel!(
     covariance = sum12 - (sum1 * sum2) / weight_sum
 
     if normalized
-        variance1 = sum1_sq - (sum1 * sum1) / weight_sum
-        variance2 = sum2_sq - (sum2 * sum2) / weight_sum
+        variance1 = sum1_squared - (sum1 * sum1) / weight_sum
+        variance2 = sum2_squared - (sum2 * sum2) / weight_sum
 
         denominator = sqrt(max(zero(R), variance1) * max(zero(R), variance2))
 
@@ -384,7 +278,7 @@ function gpu_local_correlations!(
     params::SolarLCT.LCTParameters
 )
 
-    Ny, Nx = size(image1)
+    image_height, image_width = size(image1)
 
     radius_y = size(weights, 1) ÷ 2
     radius_x = size(weights, 2) ÷ 2
@@ -402,7 +296,7 @@ function gpu_local_correlations!(
     normalized = params.correlation == :normalized
 
     nshift = 2 * params.search_radius + 1
-    total = nshift * nshift * Ny * Nx
+    total = nshift * nshift * image_height * image_width
 
     threads = 256
     blocks = cld(total, threads)
@@ -412,8 +306,8 @@ function gpu_local_correlations!(
         image1,
         image2,
         weights,
-        Nx,
-        Ny,
+        image_width,
+        image_height,
         radius_x,
         radius_y,
         params.search_radius,
@@ -423,6 +317,244 @@ function gpu_local_correlations!(
 
     return correlations
 
+end
+
+
+function displacement_kernel!(
+    dx_map, dy_map,
+    correlations,
+    image_height::Int, image_width::Int,
+    search_radius::Int,
+    boundary::Int,
+    subpixel::Bool
+)
+
+    R = eltype(dx_map)
+
+    idx = (CUDA.blockIdx().x - 1) * CUDA.blockDim().x + CUDA.threadIdx().x
+    total = image_height * image_width
+
+    if idx > total
+        return
+    end
+
+    y = mod(idx - 1, image_height) + 1
+    x = div(idx - 1, image_height) + 1
+
+    if boundary == 2
+        if !isfinite(correlations[1, y, x])
+            dx_map[y, x] = R(NaN)
+            dy_map[y, x] = R(NaN)
+            return
+        end
+    end
+
+    nshift = 2 * search_radius + 1
+
+    max_correlation = -R(Inf)
+    best_dx = 0
+    best_dy = 0
+
+    for dx in -search_radius:search_radius
+        for dy in -search_radius:search_radius
+
+            value = correlation_at(correlations, x, y, dx, dy, search_radius, nshift)
+
+            if value > max_correlation
+                max_correlation = value
+                best_dx = dx
+                best_dy = dy
+            end
+        end
+    end
+
+    sub_dx = zero(R)
+    sub_dy = zero(R)
+
+    if subpixel && isfinite(max_correlation) && abs(best_dx) < search_radius && abs(best_dy) < search_radius
+
+        neighbourhood = (
+            correlation_at(correlations, x, y, best_dx - 1, best_dy - 1, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx, best_dy - 1, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx + 1, best_dy - 1, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx - 1, best_dy, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx, best_dy, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx + 1, best_dy, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx - 1, best_dy + 1, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx, best_dy + 1, search_radius, nshift),
+            correlation_at(correlations, x, y, best_dx + 1, best_dy + 1, search_radius, nshift)
+        )
+
+        if isfinite(neighbourhood[1]) && isfinite(neighbourhood[2]) && isfinite(neighbourhood[3]) && isfinite(neighbourhood[4]) &&
+            isfinite(neighbourhood[5]) && isfinite(neighbourhood[6]) && isfinite(neighbourhood[7]) && isfinite(neighbourhood[8]) && isfinite(neighbourhood[9])
+
+            sub_dx, sub_dy = quadratic_peak_gpu(neighbourhood)
+        end
+    end
+
+    dx_map[y, x] = R(best_dx) + sub_dx
+    dy_map[y, x] = R(best_dy) + sub_dy
+
+    return
+
+end
+
+
+function gpu_displacements!(
+    dx_map,
+    dy_map,
+    correlations,
+    params::SolarLCT.LCTParameters
+)
+
+    image_height, image_width = size(dx_map)
+
+    boundary = params.boundary == :truncate ? 1 : (params.boundary == :nan ? 2 : 3)
+
+    threads = 256
+    blocks = cld(image_height * image_width, threads)
+
+    CUDA.@cuda threads=threads blocks=blocks displacement_kernel!(
+        dx_map,
+        dy_map,
+        correlations,
+        image_height,
+        image_width,
+        params.search_radius,
+        boundary,
+        params.subpixel
+    )
+
+    return dx_map, dy_map
+end
+
+
+function fused_lct_kernel!(
+    dx_map, dy_map,
+    image1, image2,
+    weights,
+    image_height::Int, image_width::Int,
+    radius_x::Int, radius_y::Int,
+    search_radius::Int,
+    boundary::Int,
+    normalized::Bool,
+    subpixel::Bool
+)
+    R = eltype(image1)
+    idx = (CUDA.blockIdx().x - 1) * CUDA.blockDim().x + CUDA.threadIdx().x
+    total = image_height * image_width
+
+    if idx > total
+        return
+    end
+
+    y = mod(idx - 1, image_height) + 1
+    x = div(idx - 1, image_height) + 1
+
+    if boundary == 2
+        margin_x = radius_x + search_radius
+        margin_y = radius_y + search_radius
+
+        if x - margin_x < 1 || x + margin_x > image_width || y - margin_y < 1 || y + margin_y > image_height
+            dx_map[y, x] = R(NaN)
+            dy_map[y, x] = R(NaN)
+            return
+        end
+    end
+
+    max_correlation = -R(Inf)
+    best_dx = 0
+    best_dy = 0
+
+    for dx in -search_radius:search_radius
+        for dy in -search_radius:search_radius
+
+            value = correlation_value_gpu(
+                image1, image2, weights,
+                x, y, dx, dy,
+                radius_x, radius_y,
+                boundary, normalized
+            )
+
+            if value > max_correlation
+                max_correlation = value
+                best_dx = dx
+                best_dy = dy
+            end
+        end
+    end
+
+    if !isfinite(max_correlation)
+        dx_map[y, x] = zero(R)
+        dy_map[y, x] = zero(R)
+        return
+    end
+
+    sub_dx = zero(R)
+    sub_dy = zero(R)
+
+    if subpixel && abs(best_dx) < search_radius && abs(best_dy) < search_radius
+
+        neighbourhood = (
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy - 1, radius_x, radius_y, boundary, normalized),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy - 1, radius_x, radius_y, boundary, normalized),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy - 1, radius_x, radius_y, boundary, normalized),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy, radius_x, radius_y, boundary, normalized),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy, radius_x, radius_y, boundary, normalized),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy, radius_x, radius_y, boundary, normalized),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy + 1, radius_x, radius_y, boundary, normalized),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy + 1, radius_x, radius_y, boundary, normalized),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy + 1, radius_x, radius_y, boundary, normalized)
+        )
+
+        if isfinite(neighbourhood[1]) && isfinite(neighbourhood[2]) && isfinite(neighbourhood[3]) && isfinite(neighbourhood[4]) &&
+            isfinite(neighbourhood[5]) && isfinite(neighbourhood[6]) && isfinite(neighbourhood[7]) && isfinite(neighbourhood[8]) && isfinite(neighbourhood[9])
+
+            sub_dx, sub_dy = quadratic_peak_gpu(neighbourhood)
+        end
+    end
+
+    dx_map[y, x] = R(best_dx) + sub_dx
+    dy_map[y, x] = R(best_dy) + sub_dy
+
+    return
+end
+
+
+function gpu_fused_lct!(
+    dx_map,
+    dy_map,
+    image1,
+    image2,
+    weights,
+    params::SolarLCT.LCTParameters
+)
+
+    image_height, image_width = size(image1)
+
+    radius_y = size(weights, 1) ÷ 2
+    radius_x = size(weights, 2) ÷ 2
+
+    boundary = params.boundary == :truncate ? 1 : (params.boundary == :nan ? 2 : 3)
+
+    normalized = params.correlation == :normalized
+
+    threads = 256
+    blocks = cld(image_height * image_width, threads)
+
+    CUDA.@cuda threads=threads blocks=blocks fused_lct_kernel!(
+        dx_map, dy_map,
+        image1, image2,
+        weights,
+        image_height, image_width,
+        radius_x, radius_y,
+        params.search_radius,
+        boundary,
+        normalized,
+        params.subpixel
+    )
+
+    return nothing
 end
 
 
@@ -439,10 +571,10 @@ function execute_lct(
 
     d_image1, d_image2, d_weights = prepare_gpu_data(image1, image2, weights)
 
-    Ny, Nx = size(image1)
+    image_height, image_width = size(image1)
 
-    d_dx = CUDA.CuArray{R}(undef, Ny, Nx)
-    d_dy = CUDA.CuArray{R}(undef, Ny, Nx)
+    d_dx = CUDA.CuArray{R}(undef, image_height, image_width)
+    d_dy = CUDA.CuArray{R}(undef, image_height, image_width)
 
     if execution.gpu_algorithm == :fused
         gpu_fused_lct!(
@@ -457,7 +589,7 @@ function execute_lct(
     elseif execution.gpu_algorithm == :two_stage
         
         nshift = 2 * params.search_radius + 1
-        d_correlations = CUDA.CuArray{R}(undef, nshift * nshift, Ny, Nx)
+        d_correlations = CUDA.CuArray{R}(undef, nshift * nshift, image_height, image_width)
 
         gpu_local_correlations!(
             d_correlations,
@@ -490,132 +622,4 @@ function execute_lct(
 
     return vx, vy
 
-end
-
-function fused_lct_kernel!(
-    dx_map, dy_map,
-    image1, image2,
-    weights,
-    Ny::Int, Nx::Int,
-    radius_x::Int, radius_y::Int,
-    search_radius::Int,
-    boundary::Int,
-    normalized::Bool,
-    subpixel::Bool
-)
-    R = eltype(image1)
-    idx = (CUDA.blockIdx().x - 1) * CUDA.blockDim().x + CUDA.threadIdx().x
-    total = Ny * Nx
-
-    if idx > total
-        return
-    end
-
-    y = mod(idx - 1, Ny) + 1
-    x = div(idx - 1, Ny) + 1
-
-    if boundary == 2
-        margin_x = radius_x + search_radius
-        margin_y = radius_y + search_radius
-
-        if x - margin_x < 1 || x + margin_x > Nx || y - margin_y < 1 || y + margin_y > Ny
-            dx_map[y, x] = R(NaN)
-            dy_map[y, x] = R(NaN)
-            return
-        end
-    end
-
-    max_correlation = -R(Inf)
-    best_dx = 0
-    best_dy = 0
-
-    for ox in -search_radius:search_radius
-        for oy in -search_radius:search_radius
-
-            value = correlation_value_gpu(
-                image1, image2, weights,
-                x, y, ox, oy,
-                radius_x, radius_y,
-                boundary, normalized
-            )
-
-            if value > max_correlation
-                max_correlation = value
-                best_dx = ox
-                best_dy = oy
-            end
-        end
-    end
-
-    if !isfinite(max_correlation)
-        dx_map[y, x] = zero(R)
-        dy_map[y, x] = zero(R)
-        return
-    end
-
-    sub_dx = zero(R)
-    sub_dy = zero(R)
-
-    if subpixel && abs(best_dx) < search_radius && abs(best_dy) < search_radius
-
-        C = (
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy - 1, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy - 1, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy - 1, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy + 1, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy + 1, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy + 1, radius_x, radius_y, boundary, normalized)
-        )
-
-        if isfinite(C[1]) && isfinite(C[2]) && isfinite(C[3]) && isfinite(C[4]) &&
-            isfinite(C[5]) && isfinite(C[6]) && isfinite(C[7]) && isfinite(C[8]) && isfinite(C[9])
-
-            sub_dx, sub_dy = quadratic_peak_gpu(C)
-        end
-    end
-
-    dx_map[y, x] = R(best_dx) + sub_dx
-    dy_map[y, x] = R(best_dy) + sub_dy
-
-    return
-end
-
-
-function gpu_fused_lct!(
-    dx_map,
-    dy_map,
-    image1,
-    image2,
-    weights,
-    params::SolarLCT.LCTParameters
-)
-
-    Ny, Nx = size(image1)
-
-    radius_y = size(weights, 1) ÷ 2
-    radius_x = size(weights, 2) ÷ 2
-
-    boundary = params.boundary == :truncate ? 1 : (params.boundary == :nan ? 2 : 3)
-
-    normalized = params.correlation == :normalized
-
-    threads = 256
-    blocks = cld(Ny * Nx, threads)
-
-    CUDA.@cuda threads=threads blocks=blocks fused_lct_kernel!(
-        dx_map, dy_map,
-        image1, image2,
-        weights,
-        Ny, Nx,
-        radius_x, radius_y,
-        params.search_radius,
-        boundary,
-        normalized,
-        params.subpixel
-    )
-
-    return nothing
 end

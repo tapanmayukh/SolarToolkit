@@ -1,26 +1,28 @@
-function quadratic_peak(C::NTuple{9, T}) where {T<:AbstractFloat}
+function quadratic_peak(correlation_values::NTuple{9, T}) where {T<:AbstractFloat}
 
-    a = (C[6] + C[4] - 2 * C[5]) / 2
-    b = (C[8] + C[2] - 2 * C[5]) / 2
-    c = (C[9] - C[7] - C[3] + C[1]) / 4
-    d = (C[6] - C[4]) / 2
-    e = (C[8] - C[2]) / 2
+    center = correlation_values[5]
 
-    h11 = 2 * a
-    h22 = 2 * b
-    determinant = h11 * h22 - c^2
+    coefficient_xx = (correlation_values[6] + correlation_values[4] - 2 * center) / 2
+    coefficient_yy = (correlation_values[8] + correlation_values[2] - 2 * center) / 2
+    coefficient_xy = (correlation_values[9] - correlation_values[7] - correlation_values[3] + correlation_values[1]) / 4
+    coefficient_x  = (correlation_values[6] - correlation_values[4]) / 2
+    coefficient_y  = (correlation_values[8] - correlation_values[2]) / 2
 
-    if h11 >= 0 || determinant <= 0
+    hessian_xx = 2 * coefficient_xx
+    hessian_yy = 2 * coefficient_yy
+    determinant = hessian_xx * hessian_yy - coefficient_xy^2
+
+    if hessian_xx >= 0 || determinant <= 0
         return zero(T), zero(T)
     end
 
-    u = (c * e - h22 * d) / determinant
-    v = (c * d - h11 * e) / determinant
+    offset_x = (coefficient_xy * coefficient_y - hessian_yy * coefficient_x) / determinant
+    offset_y = (coefficient_xy * coefficient_x - hessian_xx * coefficient_y) / determinant
 
-    if abs(u) > 1 || abs(v) > 1
+    if abs(offset_x) > 1 || abs(offset_y) > 1
         return zero(T), zero(T)
     end
 
-    return u, v
+    return offset_x, offset_y
 
 end

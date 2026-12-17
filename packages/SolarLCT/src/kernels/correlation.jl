@@ -1,10 +1,10 @@
-@inline function reflect_index(i::Int, n::Int)
-    n == 1 && return 1
+@inline function reflect_index(index::Int, dimension::Int)
+    dimension == 1 && return 1
 
-    period = 2 * n - 2
-    k = mod(i - 1, period)
+    period = 2 * dimension
+    wrapped_index = mod(index - 1, period)
 
-    return k < n ? k + 1 : period - k + 1
+    return wrapped_index < dimension ? wrapped_index + 1 : period - wrapped_index
 end
 
 function local_correlation(
@@ -27,14 +27,14 @@ function local_correlation(
     weight_sum = zero(R)
     sum1 = zero(R)
     sum2 = zero(R)
-    sum1_sq = zero(R)
-    sum2_sq = zero(R)
+    sum1_squared = zero(R)
+    sum2_squared = zero(R)
     sum12 = zero(R)
 
-    for i in -radius_x:radius_x
-        for j in -radius_y:radius_y
+    for offset_x in -radius_x:radius_x
+        for offset_y in -radius_y:radius_y
             
-            x1, y1 = x + i, y + j
+            x1, y1 = x + offset_x, y + offset_y
             x2, y2 = x1 + dx, y1 + dy
 
             if boundary == :reflect
@@ -49,16 +49,16 @@ function local_correlation(
                 end
             end
 
-            w = R(weights[j + radius_y + 1, i + radius_x + 1])
-            a = R(image1[y1, x1])
-            b = R(image2[y2, x2])
+            weight = R(weights[offset_y + radius_y + 1, offset_x + radius_x + 1])
+            value1 = R(image1[y1, x1])
+            value2 = R(image2[y2, x2])
 
-            weight_sum += w
-            sum1 += w * a
-            sum2 += w * b
-            sum1_sq += w * a^2
-            sum2_sq += w * b^2
-            sum12 += w * a * b
+            weight_sum += weight
+            sum1 += weight * value1
+            sum2 += weight * value2
+            sum1_squared += weight * value1^2
+            sum2_squared += weight * value2^2
+            sum12 += weight * value1 * value2
 
         end
     end
@@ -72,8 +72,8 @@ function local_correlation(
     
     elseif correlation == :normalized
 
-        variance1 = sum1_sq - (sum1^2) / weight_sum
-        variance2 = sum2_sq - (sum2^2) / weight_sum
+        variance1 = sum1_squared - (sum1^2) / weight_sum
+        variance2 = sum2_squared - (sum2^2) / weight_sum
         
         denominator = sqrt(max(zero(R), variance1) * max(zero(R), variance2))
 

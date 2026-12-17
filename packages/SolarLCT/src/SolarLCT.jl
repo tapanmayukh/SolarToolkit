@@ -14,7 +14,6 @@ include("backends/hybrid.jl")
 include("algorithms/lct.jl")
 
 export AbstractBackend, CPUBackend, GPUBackend, HybridBackend
-
 export LCTParameters, ExecutionConfig
 export lct
 
