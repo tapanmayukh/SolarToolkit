@@ -32,19 +32,23 @@ function find_displacement(
     for dx in -search_radius:search_radius
         for dy in -search_radius:search_radius
 
-            correlation = local_correlation(image1, image2, weights, x, y, dx, dy; boundary=boundary, correlation=correlation)
+            value = local_correlation(image1, image2, weights, x, y, dx, dy; boundary=boundary, correlation=correlation)
 
-            if correlation > max_correlation
-                max_correlation = correlation
+            if value > max_correlation
+                max_correlation = value
                 best_dx = dx
                 best_dy = dy
             end
         end
     end
 
+    if !isfinite(max_correlation)
+        return zero(R), zero(R)
+    end
+
     if subpixel && abs(best_dx) < search_radius && abs(best_dy) < search_radius
         
-        neighbourhood = (
+        C = (
             local_correlation(image1, image2, weights, x, y, best_dx-1, best_dy-1; boundary=boundary, correlation=correlation),
             local_correlation(image1, image2, weights, x, y, best_dx, best_dy-1; boundary=boundary, correlation=correlation),
             local_correlation(image1, image2, weights, x, y, best_dx+1, best_dy-1; boundary=boundary, correlation=correlation),
@@ -56,9 +60,11 @@ function find_displacement(
             local_correlation(image1, image2, weights, x, y, best_dx+1, best_dy+1; boundary=boundary, correlation=correlation)
         )
 
-        sub_dx, sub_dy = quadratic_peak(neighbourhood)
-        best_dx += sub_dx
-        best_dy += sub_dy
+        if all(isfinite, C)
+            sub_dx, sub_dy = quadratic_peak(C)
+            best_dx += sub_dx
+            best_dy += sub_dy
+        end
     end
 
     return best_dx, best_dy
@@ -76,13 +82,13 @@ function lct(
 
     size(image1) == size(image2) || throw(ArgumentError("Input images must have identical dimensions."))
 
-    execution.backend == :cpu || throw(ArgumentError("Only the CPU backend is currently implemented."))
+    # execution.backend == :cpu || throw(ArgumentError("Only the CPU backend is currently implemented."))
 
     R = promote_type(eltype(image1), typeof(params.sigma))
     work_params = convert_parameters(R, params)
 
     weights = gaussian_kernel(work_params)
 
-    return execute_lct(execution.backed, image1, image2, weights, work_params, execution)
+    return execute_lct(execution.backend, image1, image2, weights, work_params, execution)
 
 end

@@ -8,4 +8,5 @@ Base.@kwdef struct ExecutionConfig
     backend::AbstractBackend = CPUBackend()
     cpu_threaded::Bool = true
     cpu_fraction::Float64 = 0.5
+    gpu_algorithm::Symbol = :fused
 end

@@ -9,7 +9,7 @@ function compute_column!(
     velocity_scale::R
 ) where {R<:AbstractFloat}
 
-    for y in 1:axes(image1, 1)
+    for y in axes(image1, 1)
 
         dx, dy = find_displacement(
             image1, image2, weights,
@@ -44,7 +44,7 @@ function execute_lct(
 
     velocity_scale = params.pixel_scale / params.cadence
 
-    if execution.threaded
+    if execution.cpu_threaded
         Threads.@threads for x in 1:Nx
             compute_column!(vx, vy, image1, image2, weights, params, x, velocity_scale)
         end
