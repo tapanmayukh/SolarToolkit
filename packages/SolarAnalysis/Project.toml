@@ -1,0 +1,11 @@
+name = "SolarAnalysis"
+uuid = "7590e773-dc95-4760-8650-c268fafe6df8"
+version = "0.1.0"
+authors = ["Tapan Mayukh <36451307+tapanmayukh@users.noreply.github.com>"]
+
+[deps]
+SolarObservations = "ef9fefc4-e6ea-4ba6-9a7e-52091e168e15"
+
+[compat]
+julia = "1.9"
+SolarObservations = "0.1"
