@@ -34,7 +34,8 @@ function execute_lct(
     image2::AbstractMatrix,
     weights::AbstractMatrix{R},
     params::LCTParameters{R},
-    execution::ExecutionConfig
+    execution::ExecutionConfig,
+    dt::R
 ) where {R<:AbstractFloat}
 
     image_height, image_width = size(image1)
@@ -42,7 +43,7 @@ function execute_lct(
     vx = Matrix{R}(undef, image_height, image_width)
     vy = Matrix{R}(undef, image_height, image_width)
 
-    velocity_scale = params.pixel_scale / params.cadence
+    velocity_scale = params.pixel_scale / dt
 
     if execution.cpu_threaded
         Threads.@threads for x in 1:image_width

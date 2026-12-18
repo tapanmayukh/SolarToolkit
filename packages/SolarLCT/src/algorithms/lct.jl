@@ -75,11 +75,13 @@ function lct(
     image1::AbstractMatrix{T},
     image2::AbstractMatrix{T},
     params::LCTParameters = LCTParameters();
+    dt::Real = params.cadence,
     execution::ExecutionConfig = ExecutionConfig()
 ) where {T<:AbstractFloat}
 
     validate_parameters(params)
 
+    isfinite(dt) && dt > 0 || throw(ArgumentError("Cadence must be finite and positive."))
     size(image1) == size(image2) || throw(ArgumentError("Input images must have identical dimensions."))
 
     R = promote_type(eltype(image1), typeof(params.sigma))
@@ -87,6 +89,6 @@ function lct(
 
     weights = gaussian_kernel(work_params)
 
-    return execute_lct(execution.backend, image1, image2, weights, work_params, execution)
+    return execute_lct(execution.backend, image1, image2, weights, work_params, execution, R(dt))
 
 end
