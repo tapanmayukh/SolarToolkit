@@ -13,6 +13,11 @@ include("backends/hybrid.jl")
 
 include("algorithms/lct.jl")
 
+function create_workspace end
+function execute_lct! end
+
+export LCTWorkspace, create_workspace
+
 export AbstractBackend, CPUBackend, GPUBackend, HybridBackend
 export LCTParameters, ExecutionConfig
 export lct

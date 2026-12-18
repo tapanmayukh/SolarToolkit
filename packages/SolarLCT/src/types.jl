@@ -10,3 +10,12 @@ Base.@kwdef struct ExecutionConfig
     cpu_fraction::Float64 = 0.5
     gpu_algorithm::Symbol = :two_stage
 end
+
+mutable struct LCTWorkspace{I, W, D, C}
+    image1::I
+    image2::I
+    weights::W
+    dx::D
+    dy::D
+    correlations::C
+end

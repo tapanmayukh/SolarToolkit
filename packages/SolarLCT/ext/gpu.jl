@@ -58,6 +58,50 @@ include("fused_gpu.jl")
 include("two_stage_gpu.jl")
 
 
+function create_workspace(
+    image::AbstractMatrix{T},
+    params::SolarLCT.LCTParameters,
+    execution::SolarLCT.ExecutionConfig
+) where {T<:AbstractFloat}
+
+    CUDA.functional() || throw(ArgumentError("CUDA is not functional on this system."))
+    execution.gpu_algorithm in (:fused, :two_stage) || throw(ArgumentError("Unsupported GPU algorithm: $(execution.gpu_algorithm)"))
+
+    SolarLCT.validate_parameters(params)
+
+    R = promote_type(T, typeof(params.sigma))
+    work_params = SolarLCT.convert_parameters(R, params)
+
+    height, width = size(image)
+
+    d_image1 = CUDA.CuArray{R}(undef, height, width)
+    d_image2 = CUDA.CuArray{R}(undef, height, width)
+
+    weights = SolarLCT.gaussian_kernel(work_params)
+    d_weights = CUDA.CuArray(weights)
+
+    d_dx = CUDA.CuArray{R}(undef, height, width)
+    d_dy = CUDA.CuArray{R}(undef, height, width)
+
+    d_correlations = if execution.gpu_algorithm == :two_stage
+        nshift = 2 * work_params.search_radius + 1
+        CUDA.CuArray{R}(undef, nshift * nshift, height, width)
+    else
+        nothing
+    end
+
+    return SolarLCT.LCTWorkspace(
+        d_image1,
+        d_image2,
+        d_weights,
+        d_dx,
+        d_dy,
+        d_correlations
+    )
+
+end
+
+
 function execute_lct(
     ::SolarLCT.GPUBackend,
     image1::AbstractMatrix{T},
@@ -118,6 +162,75 @@ function execute_lct(
 
     velocity_scale = params.pixel_scale / dt
 
+    vx .*= velocity_scale
+    vy .*= velocity_scale
+
+    return vx, vy
+
+end
+
+function execute_lct!(
+    ::SolarLCT.GPUBackend,
+    workspace::SolarLCT.LCTWorkspace,
+    image1::AbstractMatrix{T},
+    image2::AbstractMatrix{T},
+    params::SolarLCT.LCTParameters,
+    execution::SolarLCT.ExecutionConfig,
+    dt::Real
+) where {T<:AbstractFloat}
+
+    CUDA.functional() || throw(ArgumentError("CUDA is not functional on this system."))
+    
+    size(image1) == size(image2) || throw(ArgumentError("Input images must have the same dimensions."))
+    size(workspace.image1) == size(image1) || throw(DimensionMismatch("Workspace dimension do not match input images."))
+    
+    isfinite(dt) && dt > 0 || throw(ArgumentError("Time difference must be finite and positive."))
+
+    R = eltype(workspace.image1)
+    work_params = SolarLCT.convert_parameters(R, params)
+    work_dt = R(dt)
+
+    copyto!(workspace.image1, CUDA.CuArray{R}(image1))
+    copyto!(workspace.image2, CUDA.CuArray{R}(image2))
+
+    if execution.gpu_algorithm == :fused
+        gpu_fused_lct!(
+            workspace.dx,
+            workspace.dy,
+            workspace.image1,
+            workspace.image2,
+            workspace.weights,
+            work_params
+        )
+
+    elseif execution.gpu_algorithm == :two_stage
+        workspace.correlations === nothing && throw(ArgumentError("Workspace has no correlation buffer."))
+
+        gpu_local_correlations!(
+            workspace.correlations,
+            workspace.image1,
+            workspace.image2,
+            workspace.weights,
+            work_params
+        )
+
+        gpu_displacements!(
+            workspace.dx,
+            workspace.dy,
+            workspace.correlations,
+            work_params
+        )
+    
+    else
+        throw(ArgumentError("Unsupported GPU algorithm: $(execution.gpu_algorithm)"))
+    end
+
+    CUDA.synchronize()
+
+    vx = Array(workspace.dx)
+    vy = Array(workspace.dy)
+
+    velocity_scale = work_params.pixel_scale / work_dt
     vx .*= velocity_scale
     vy .*= velocity_scale
 
