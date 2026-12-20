@@ -1,10 +1,15 @@
 [deps]
+BenchmarkTools = "6e4b80f9-dd63-53aa-95a3-0cdb28fa8baf"
 CUDA = "052768ef-5323-5732-b1bb-66c8b64840ba"
+FITSIO = "525bcba6-941b-5504-bd06-fd0dc1a4d2eb"
+HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
 Interpolations = "a98d9a8b-a2ab-59e6-89dd-64a1c18fca59"
 KernelAbstractions = "63c18a36-062a-441e-b654-da1e3ab1ce7c"
+SolarAnalysis = "77d76c99-7312-4a4d-a045-aa18f9820751"
 SolarLCT = "8a1d0076-aaef-415e-beb1-9692d7a53e44"
 SolarObservations = "ef9fefc4-e6ea-4ba6-9a7e-52091e168e15"
 
 [sources]
+SolarAnalysis = {path = "packages/SolarAnalysis"}
 SolarLCT = {path = "packages/SolarLCT"}
 SolarObservations = {path = "packages/SolarObservations"}

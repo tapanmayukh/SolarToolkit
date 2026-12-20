@@ -1,141 +1,73 @@
-using Test
-using SolarLCT
-using SolarObservations
-using CUDA
+using SolarAnalysis
+using BenchmarkTools
+using Random
+using Printf
 
-function make_test_frames(
-    height::Int=64,
-    width::Int=64,
-    nframes::Int=5
-)
-    frames = Array{Float32}(undef, height, width, nframes)
+Random.seed!(42)
 
-    # Smooth, non-periodic texture with enough structure for LCT.
-    for k in 1:nframes, y in 1:height, x in 1:width
-        frames[y, x, k] =
-            sin(0.17f0 * x + 0.11f0 * y - 0.08f0 * k) +
-            0.5f0 * cos(0.07f0 * x - 0.19f0 * y + 0.05f0 * k) +
-            0.2f0 * sin(0.13f0 * x + 0.23f0 * y)
-    end
+# --------------------------------------------------
+# Configuration
+# --------------------------------------------------
 
-    return frames
-end
+const SIZES = [
+    (200, 200),
+    (512, 512),
+    (1024, 1024)
+]
 
-@testset "SolarObservations LCT integration" begin
+const RADII = [3, 5, 10]
 
-    frames = make_test_frames()
-    params = LCTParameters(
-        sigma=2.0,
-        search_radius=3,
-        pixel_scale=27.0,
-        cadence=15.0,
-        subpixel=true,
-        boundary=:nan
+const PIXEL_SCALE = 27.0
+
+# --------------------------------------------------
+# Benchmark function
+# --------------------------------------------------
+
+function benchmark_gamma()
+    println("\nGamma Detection Benchmark")
+    println("="^75)
+
+    println(
+        @sprintf("%-12s %-8s %-14s %-14s %-12s",
+                 "Size", "Radius", "Median (ms)",
+                 "Min (ms)", "Alloc (MiB)")
     )
 
-    uniform_times = 100.0 .+ (0:4) .* params.cadence
-    irregular_times = [100.0, 115.0, 130.0, 160.0, 175.0]
+    println("-"^75)
 
-    cpu = ExecutionConfig(
-        backend=CPUBackend(),
-        cpu_threaded=false
-    )
+    for (nx, ny) in SIZES
 
-    @testset "CPU uniform cadence" begin
-        result = process_lct(frames, params; start_time=100.0)
+        vx = randn(Float32, nx, ny)
+        vy = randn(Float32, nx, ny)
 
-        @test size(result.vx) == (64, 64, 4)
-        @test size(result.vy) == (64, 64, 4)
-        @test result.times ≈ [107.5, 122.5, 137.5, 152.5]
+        for radius in RADII
 
-        for i in 1:4
-            reference = lct(
-                @view(frames[:, :, i]),
-                @view(frames[:, :, i+1]),
-                params;
-                execution=cpu
+            params = GammaParameters(
+                radius = radius,
+                pixel_scale = PIXEL_SCALE
             )
 
-            @test isapprox(result.vx[:, :, i], reference[1]; nans=true)
-            @test isapprox(result.vy[:, :, i], reference[2]; nans=true)
+            # Warm-up
+            compute_gamma(vx, vy, params)
+
+            # Benchmark
+            trial = @benchmark compute_gamma(
+                $vx, $vy, $params
+            ) samples=20 seconds=5
+
+            median_ms = median(trial).time / 1e6
+            min_ms = minimum(trial).time / 1e6
+            alloc_mib = median(trial).memory / 1024^2
+
+            println(
+                @sprintf("%4d x %-6d %-8d %-14.3f %-14.3f %-12.3f",
+                         nx, ny, radius,
+                         median_ms, min_ms, alloc_mib)
+            )
         end
     end
 
-    @testset "CPU irregular cadence" begin
-        result = process_lct(frames, irregular_times, params; execution=cpu)
-
-        @test result.times ≈ [107.5, 122.5, 145.0, 167.5]
-
-        for i in 1:4
-            dt = irregular_times[i+1] - irregular_times[i]
-
-            reference = lct(
-                @view(frames[:, :, i]),
-                @view(frames[:, :, i+1]),
-                params;
-                dt=dt,
-                execution=cpu
-            )
-
-            @test isapprox(result.vx[:, :, i], reference[1]; nans=true)
-            @test isapprox(result.vy[:, :, i], reference[2]; nans=true)
-        end
-    end
-
-    if CUDA.functional()
-        for algorithm in (:fused, :two_stage)
-            gpu = ExecutionConfig(
-                backend=GPUBackend(),
-                gpu_algorithm=algorithm
-            )
-
-            @testset "GPU $algorithm uniform cadence" begin
-                result = process_lct(frames, params; execution=gpu)
-
-                @test size(result.vx) == (64, 64, 4)
-                @test size(result.vy) == (64, 64, 4)
-                @test result.times ≈ [7.5, 22.5, 37.5, 52.5]
-
-                for i in 1:4
-                    reference = lct(
-                        @view(frames[:, :, i]),
-                        @view(frames[:, :, i+1]),
-                        params;
-                        execution=gpu
-                    )
-
-                    @test isapprox(result.vx[:, :, i], reference[1]; atol=1e-4, nans=true)
-                    @test isapprox(result.vy[:, :, i], reference[2]; atol=1e-4, nans=true)
-                end
-            end
-
-            @testset "GPU $algorithm irregular cadence" begin
-                result = process_lct(
-                    frames,
-                    irregular_times,
-                    params;
-                    execution=gpu
-                )
-
-                @test result.times ≈ [107.5, 122.5, 145.0, 167.5]
-
-                for i in 1:4
-                    dt = irregular_times[i+1] - irregular_times[i]
-
-                    reference = lct(
-                        @view(frames[:, :, i]),
-                        @view(frames[:, :, i+1]),
-                        params;
-                        dt=dt,
-                        execution=gpu
-                    )
-
-                    @test isapprox(result.vx[:, :, i], reference[1]; atol=1e-4, nans=true)
-                    @test isapprox(result.vy[:, :, i], reference[2]; atol=1e-4, nans=true)
-                end
-            end
-        end
-    else
-        @info "CUDA is not functional; skipping GPU integration tests."
-    end
+    println("="^75)
 end
+
+benchmark_gamma()
