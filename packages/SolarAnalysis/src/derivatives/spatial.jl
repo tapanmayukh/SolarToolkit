@@ -67,3 +67,43 @@ function vorticity(
     return dvy_dx .- dvx_dy
 
 end
+
+
+function swirling_strength(
+    vx::AbstractMatrix{<:Real},
+    vy::AbstractMatrix{<:Real},
+    dx::Real,
+    dy::Real
+)
+    axes(vx) == axes(vy) || throw(DimensionMismatch("Velocity components must have identical dimensions."))
+    isfinite(dx) && dx > 0 || throw(ArgumentError("dx must be finite and positive."))
+    isfinite(dy) && dy > 0 || throw(ArgumentError("dy must be finite and positive."))
+
+    R = promote_type(float(eltype(vx)), float(eltype(vy)), typeof(float(dx)), typeof(float(dy)))
+
+    lambda_ci = fill(R(NaN), size(vx))
+
+    for j in (firstindex(vx, 2) + 1):(lastindex(vx, 2) - 1)
+        for i in (firstindex(vx, 1) + 1):(lastindex(vx, 1) - 1)
+            dvx_dx = (vx[i, j + 1] - vx[i, j - 1]) / (2 * dx)
+            dvy_dy = (vy[i + 1, j] - vy[i - 1, j]) / (2 * dy)
+            dvx_dy = (vx[i + 1, j] - vx[i - 1, j]) / (2 * dy)
+            dvy_dx = (vy[i, j + 1] - vy[i, j - 1]) / (2 * dx)
+
+            all(isfinite, (dvx_dx, dvy_dy, dvx_dy, dvy_dx)) || continue
+
+            trace = dvx_dx + dvy_dy
+            determinant = dvx_dx * dvy_dy - dvx_dy * dvy_dx
+
+            discriminant = determinant - (trace^2) / 4
+
+            if discriminant > 0
+                lambda_ci[i, j] = sqrt(discriminant)
+            else
+                lambda_ci[i, j] = zero(R)
+            end
+        end
+    end
+
+    return lambda_ci
+end
