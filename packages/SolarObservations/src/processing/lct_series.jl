@@ -48,15 +48,12 @@ function process_lct_pairs(
 
     midpoint_times = Vector{Float64}(undef, nvelocity)
 
-    workspace = if execution.backend isa GPUBackend
-        SolarLCT.create_workspace(
-            @view(frames[:, :, 1]),
-            params,
-            execution
-        )
-    else
-        nothing
-    end
+    workspace = SolarLCT.create_workspace(
+        execution.backend,
+        @view(frames[:, :, 1]),
+        params,
+        execution
+    )
 
     for i in 1:nvelocity
         image1 = @view frames[:, :, i]
@@ -64,25 +61,15 @@ function process_lct_pairs(
 
         dt = times[i + 1] - times[i]
 
-        vx_i, vy_i = if workspace === nothing
-            lct(
-                image1,
-                image2,
-                params;
-                dt = dt,
-                execution = execution
-            )
-        else
-            SolarLCT.execute_lct!(
-                execution.backend,
-                workspace,
-                image1,
-                image2,
-                params,
-                execution,
-                dt
-            )
-        end
+        vx_i, vy_i = SolarLCT.execute_lct!(
+            execution.backend,
+            workspace,
+            image1,
+            image2,
+            params,
+            execution,
+            dt
+        )
 
         vx[:, :, i] .= vx_i
         vy[:, :, i] .= vy_i

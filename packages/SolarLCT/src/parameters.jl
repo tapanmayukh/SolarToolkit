@@ -82,3 +82,14 @@ function validate_parameters(params::LCTParameters)
 
     return nothing
 end
+
+function validate_workspace_parameters(workspace_params::LCTParameters, params::LCTParameters)
+    
+    workspace_params.sigma == params.sigma || throw(ArgumentError("Workspace sigma does not match supplied parameters."))
+
+    workspace_params.truncate == params.truncate || throw(ArgumentError("Workspace truncate does not match supplied parameters."))
+
+    workspace_params.search_radius == params.search_radius || throw(ArgumentError("Workspace search_radius does not match supplied parameters."))
+
+    return nothing
+end

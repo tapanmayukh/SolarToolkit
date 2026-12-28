@@ -59,6 +59,7 @@ include("two_stage_gpu.jl")
 
 
 function create_workspace(
+    ::SolarLCT.GPUBackend,
     image::AbstractMatrix{T},
     params::SolarLCT.LCTParameters,
     execution::SolarLCT.ExecutionConfig
@@ -96,7 +97,8 @@ function create_workspace(
         d_weights,
         d_dx,
         d_dy,
-        d_correlations
+        d_correlations,
+        work_params
     )
 
 end
@@ -183,15 +185,25 @@ function execute_lct!(
     
     size(image1) == size(image2) || throw(ArgumentError("Input images must have the same dimensions."))
     size(workspace.image1) == size(image1) || throw(DimensionMismatch("Workspace dimension do not match input images."))
-    
+    eltype(image1) == eltype(workspace.image1) || throw(ArgumentError("Input image element type does not match workspace element type."))
     isfinite(dt) && dt > 0 || throw(ArgumentError("Time difference must be finite and positive."))
+
+    if execution.gpu_algorithm == :fused
+        workspace.correlations === nothing || throw(ArgumentError("Workspace should not have a correlation buffer for the fused algorithm."))
+    elseif execution.gpu_algorithm == :two_stage
+        workspace.correlations !== nothing || throw(ArgumentError("Workspace must have a correlation buffer for the two-stage algorithm."))
+    else
+        throw(ArgumentError("Unsupported GPU algorithm: $(execution.gpu_algorithm)"))
+    end
 
     R = eltype(workspace.image1)
     work_params = SolarLCT.convert_parameters(R, params)
     work_dt = R(dt)
 
-    copyto!(workspace.image1, CUDA.CuArray{R}(image1))
-    copyto!(workspace.image2, CUDA.CuArray{R}(image2))
+    SolarLCT.validate_workspace_parameters(workspace.parameters, work_params)
+
+    copyto!(workspace.image1, Matrix(image1))
+    copyto!(workspace.image2, Matrix(image2))
 
     if execution.gpu_algorithm == :fused
         gpu_fused_lct!(

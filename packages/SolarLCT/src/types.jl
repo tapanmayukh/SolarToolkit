@@ -11,11 +11,12 @@ Base.@kwdef struct ExecutionConfig
     gpu_algorithm::Symbol = :two_stage
 end
 
-mutable struct LCTWorkspace{I, W, D, C}
+mutable struct LCTWorkspace{I, W, D, C, P}
     image1::I
     image2::I
     weights::W
     dx::D
     dy::D
     correlations::C
+    parameters::P
 end

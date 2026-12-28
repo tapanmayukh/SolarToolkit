@@ -57,3 +57,75 @@ function execute_lct(
 
     return vx, vy
 end
+
+
+function create_workspace(
+    ::CPUBackend,
+    image::AbstractMatrix{T},
+    params::LCTParameters,
+    execution::ExecutionConfig
+) where {T<:AbstractFloat}
+
+    validate_parameters(params)
+
+    R = promote_type(T, typeof(params.sigma))
+    work_params = convert_parameters(R, params)
+
+    height, width = size(image)
+    weights = gaussian_kernel(work_params)
+
+    image1 = Matrix{R}(undef, height, width)
+    image2 = Matrix{R}(undef, height, width)
+
+    dx = Matrix{R}(undef, height, width)
+    dy = Matrix{R}(undef, height, width)
+
+    return LCTWorkspace(
+        image1,
+        image2,
+        weights,
+        dx,
+        dy,
+        nothing,
+        work_params
+    )
+end
+
+
+function execute_lct!(
+    ::CPUBackend,
+    workspace::LCTWorkspace,
+    image1::AbstractMatrix{T},
+    image2::AbstractMatrix{T},
+    params::LCTParameters,
+    execution::ExecutionConfig,
+    dt::Real
+) where {T<:AbstractFloat}
+
+    size(image1) == size(image2) || throw(ArgumentError("Input images must have identical dimensions."))
+    size(workspace.image1) == size(image1) || throw(DimensionMismatch("Workspace image dimensions do not match input image."))
+    eltype(image1) == eltype(workspace.image1) || throw(ArgumentError("Input image element type does not match workspace element type."))
+    isfinite(dt) && dt > 0 || throw(ArgumentError("Time difference must be finite and positive."))
+
+    R = eltype(workspace.image1)
+    work_params = convert_parameters(R, params)
+
+    validate_workspace_parameters(workspace.parameters, work_params)
+
+    copyto!(workspace.image1, image1)
+    copyto!(workspace.image2, image2)
+
+    velocity_scale = work_params.pixel_scale / R(dt)
+
+    if execution.cpu_threaded
+        Threads.@threads for x in axes(workspace.image1, 2)
+            compute_column!(workspace.dx, workspace.dy, workspace.image1, workspace.image2, workspace.weights, work_params, x, velocity_scale)
+        end
+    else
+        for x in axes(workspace.image1, 2)
+            compute_column!(workspace.dx, workspace.dy, workspace.image1, workspace.image2, workspace.weights, work_params, x, velocity_scale)
+        end
+    end
+
+    return workspace.dx, workspace.dy
+end
