@@ -6,8 +6,8 @@ function find_displacement(
     y::Int,
     search_radius::Int;
     subpixel::Bool = true,
-    boundary::Symbol = :truncate,
-    correlation::Symbol = :covariance
+    subpixel_method::Symbol = :quadratic,
+    boundary::Symbol = :truncate
 ) where {R<:AbstractFloat}
 
     radius_y = size(weights, 1) ÷ 2
@@ -32,7 +32,7 @@ function find_displacement(
     for dx in -search_radius:search_radius
         for dy in -search_radius:search_radius
 
-            correlation_value = local_correlation(image1, image2, weights, x, y, dx, dy; boundary=boundary, correlation=correlation)
+            correlation_value = local_correlation(image1, image2, weights, x, y, dx, dy; boundary=boundary)
 
             if correlation_value > max_correlation
                 max_correlation = correlation_value
@@ -48,22 +48,28 @@ function find_displacement(
 
     if subpixel && abs(best_dx) < search_radius && abs(best_dy) < search_radius
         
-        neighbourhood = (
-            local_correlation(image1, image2, weights, x, y, best_dx-1, best_dy-1; boundary=boundary, correlation=correlation),
-            local_correlation(image1, image2, weights, x, y, best_dx, best_dy-1; boundary=boundary, correlation=correlation),
-            local_correlation(image1, image2, weights, x, y, best_dx+1, best_dy-1; boundary=boundary, correlation=correlation),
-            local_correlation(image1, image2, weights, x, y, best_dx-1, best_dy; boundary=boundary, correlation=correlation),
-            local_correlation(image1, image2, weights, x, y, best_dx, best_dy; boundary=boundary, correlation=correlation),
-            local_correlation(image1, image2, weights, x, y, best_dx+1, best_dy; boundary=boundary, correlation=correlation),
-            local_correlation(image1, image2, weights, x, y, best_dx-1, best_dy+1; boundary=boundary, correlation=correlation),
-            local_correlation(image1, image2, weights, x, y, best_dx, best_dy+1; boundary=boundary, correlation=correlation),
-            local_correlation(image1, image2, weights, x, y, best_dx+1, best_dy+1; boundary=boundary, correlation=correlation)
-        )
+        if subpixel_method === :quadratic
+            neighbourhood = (
+                local_correlation(image1, image2, weights, x, y, best_dx-1, best_dy-1; boundary=boundary),
+                local_correlation(image1, image2, weights, x, y, best_dx, best_dy-1; boundary=boundary),
+                local_correlation(image1, image2, weights, x, y, best_dx+1, best_dy-1; boundary=boundary),
+                local_correlation(image1, image2, weights, x, y, best_dx-1, best_dy; boundary=boundary),
+                local_correlation(image1, image2, weights, x, y, best_dx, best_dy; boundary=boundary),
+                local_correlation(image1, image2, weights, x, y, best_dx+1, best_dy; boundary=boundary),
+                local_correlation(image1, image2, weights, x, y, best_dx-1, best_dy+1; boundary=boundary),
+                local_correlation(image1, image2, weights, x, y, best_dx, best_dy+1; boundary=boundary),
+                local_correlation(image1, image2, weights, x, y, best_dx+1, best_dy+1; boundary=boundary)
+            )
 
-        if all(isfinite, neighbourhood)
-            sub_dx, sub_dy = quadratic_peak(neighbourhood)
-            best_dx += sub_dx
-            best_dy += sub_dy
+            if all(isfinite, neighbourhood)
+                sub_dx, sub_dy = subpixel_peak(Val(:quadratic), neighbourhood)
+                
+                best_dx += sub_dx
+                best_dy += sub_dy
+            end
+        
+        else
+            throw(ArgumentError("Unsupported subpixel method: $subpixel_method"))
         end
     end
 

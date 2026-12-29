@@ -7,9 +7,9 @@ struct LCTParameters{T<:AbstractFloat}
     cadence::T        # seconds
 
     subpixel::Bool
+    subpixel_method::Symbol
 
     boundary::Symbol
-    correlation::Symbol
 end
 
 
@@ -20,8 +20,8 @@ function LCTParameters(;
     pixel_scale::Union{Nothing, Real} = nothing,
     cadence::Union{Nothing, Real} = nothing,
     subpixel::Bool = true,
-    boundary::Symbol = :truncate,
-    correlation::Symbol = :covariance
+    subpixel_method::Symbol = :quadratic,
+    boundary::Symbol = :truncate
 )
     sigma_value = float(sigma)
     truncate_value = truncate === nothing ? oftype(sigma_value, 3) : float(truncate)
@@ -31,7 +31,7 @@ function LCTParameters(;
     T = promote_type(typeof(sigma_value), typeof(truncate_value), typeof(pixel_scale_value), typeof(cadence_value))
 
     return LCTParameters{T}(
-        T(sigma_value), T(truncate_value), Int(search_radius), T(pixel_scale_value), T(cadence_value), subpixel, boundary, correlation
+        T(sigma_value), T(truncate_value), Int(search_radius), T(pixel_scale_value), T(cadence_value), subpixel, subpixel_method, boundary
     )
 end
 
@@ -48,8 +48,8 @@ function convert_parameters(
         T(params.pixel_scale),
         T(params.cadence),
         params.subpixel,
-        params.boundary,
-        params.correlation
+        params.subpixel_method,
+        params.boundary
     )
     
 end
@@ -76,9 +76,9 @@ function validate_parameters(params::LCTParameters)
 
     params.cadence > 0 || throw(ArgumentError("cadence must be positive"))
 
-    params.boundary in (:truncate, :nan, :reflect) || throw(ArgumentError("Unsupported boundary mode"))
+    params.subpixel_method in (:quadratic,) || throw(ArgumentError("Unsupported subpixel method"))
 
-    params.correlation in (:covariance, :normalized) || throw(ArgumentError("Unsupported correlation mode"))
+    params.boundary in (:truncate, :nan, :reflect) || throw(ArgumentError("Unsupported boundary mode"))
 
     return nothing
 end

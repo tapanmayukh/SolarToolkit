@@ -70,7 +70,7 @@ end
     image1, image2, weights,
     x, y, dx, dy,
     radius_x, radius_y,
-    boundary, normalized
+    boundary
 )
     R = eltype(image1)
 
@@ -83,8 +83,6 @@ end
 
     if weight_sum <= 0
         return -R(Inf)
-    elseif !normalized
-        return covariance / weight_sum
     end
 
     denominator = sqrt(max(zero(R), variance1) * max(zero(R), variance2))
@@ -101,8 +99,8 @@ function fused_lct_kernel!(
     radius_x::Int, radius_y::Int,
     search_radius::Int,
     boundary::Int,
-    normalized::Bool,
-    subpixel::Bool
+    subpixel::Bool,
+    subpixel_method::Symbol
 )
     R = eltype(image1)
     idx = (CUDA.blockIdx().x - 1) * CUDA.blockDim().x + CUDA.threadIdx().x
@@ -137,7 +135,7 @@ function fused_lct_kernel!(
                 image1, image2, weights,
                 x, y, dx, dy,
                 radius_x, radius_y,
-                boundary, normalized
+                boundary
             )
 
             if value > max_correlation
@@ -160,21 +158,25 @@ function fused_lct_kernel!(
     if subpixel && abs(best_dx) < search_radius && abs(best_dy) < search_radius
 
         neighbourhood = (
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy - 1, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy - 1, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy - 1, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy + 1, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy + 1, radius_x, radius_y, boundary, normalized),
-            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy + 1, radius_x, radius_y, boundary, normalized)
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy - 1, radius_x, radius_y, boundary),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy - 1, radius_x, radius_y, boundary),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy - 1, radius_x, radius_y, boundary),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy, radius_x, radius_y, boundary),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy, radius_x, radius_y, boundary),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy, radius_x, radius_y, boundary),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx - 1, best_dy + 1, radius_x, radius_y, boundary),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx, best_dy + 1, radius_x, radius_y, boundary),
+            correlation_value_gpu(image1, image2, weights, x, y, best_dx + 1, best_dy + 1, radius_x, radius_y, boundary)
         )
 
         if isfinite(neighbourhood[1]) && isfinite(neighbourhood[2]) && isfinite(neighbourhood[3]) && isfinite(neighbourhood[4]) &&
             isfinite(neighbourhood[5]) && isfinite(neighbourhood[6]) && isfinite(neighbourhood[7]) && isfinite(neighbourhood[8]) && isfinite(neighbourhood[9])
 
-            sub_dx, sub_dy = quadratic_peak_gpu(neighbourhood)
+            sub_dx, sub_dy = if subpixel_method === :quadratic
+                subpixel_peak_gpu(Val(:quadratic), neighbourhood)
+            else
+                throw(ArgumentError("Unsupported subpixel method: $subpixel_method"))
+            end
         end
     end
 
@@ -201,8 +203,6 @@ function gpu_fused_lct!(
 
     boundary = params.boundary == :truncate ? 1 : (params.boundary == :nan ? 2 : 3)
 
-    normalized = params.correlation == :normalized
-
     threads = 256
     blocks = cld(image_height * image_width, threads)
 
@@ -214,8 +214,8 @@ function gpu_fused_lct!(
         radius_x, radius_y,
         params.search_radius,
         boundary,
-        normalized,
-        params.subpixel
+        params.subpixel,
+        params.subpixel_method
     )
 
     return nothing

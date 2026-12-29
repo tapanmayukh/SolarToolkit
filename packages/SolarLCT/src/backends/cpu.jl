@@ -15,8 +15,8 @@ function compute_column!(
             image1, image2, weights,
             x, y, params.search_radius;
             subpixel = params.subpixel,
-            boundary = params.boundary,
-            correlation = params.correlation
+            subpixel_method = params.subpixel_method,
+            boundary = params.boundary
         )
 
         vx[y, x] = dx * velocity_scale

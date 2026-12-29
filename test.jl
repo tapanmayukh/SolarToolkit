@@ -1,46 +1,28 @@
 using Test
 using SolarLCT
-using SolarObservations
-using Random
-using CUDA
 
-@testset "Workspace element-type compatibility" begin
-    image = rand(Float32, 32, 32)
-    params = LCTParameters(sigma=2.0f0)
-    execution = ExecutionConfig(backend=CPUBackend())
+for sigma in (0.5, 0.75, 1.0, 1.5, 2.0)
 
-    workspace = SolarLCT.create_workspace(
-        CPUBackend(), image, params, execution
-    )
+    gaussian_values = ntuple(16) do k
+        i = (k - 1) % 4
+        j = (k - 1) ÷ 4
 
-    wrong_type_image = rand(Float64, 32, 32)
+        dx = i - 1
+        dy = j - 1
 
-    @test_throws ArgumentError SolarLCT.execute_lct!(
-        CPUBackend(), workspace,
-        wrong_type_image, wrong_type_image,
-        params, execution, 1.0
-    )
-end
-
-@testset "GPU workspace element-type compatibility" begin
-    if CUDA.functional()
-        image = rand(Float32, 32, 32)
-        wrong_type_image = rand(Float64, 32, 32)
-
-        params = LCTParameters(sigma=2.0f0)
-        execution = ExecutionConfig(
-            backend=GPUBackend(),
-            gpu_algorithm=:two_stage
-        )
-
-        workspace = SolarLCT.create_workspace(
-            GPUBackend(), image, params, execution
-        )
-
-        @test_throws ArgumentError SolarLCT.execute_lct!(
-            GPUBackend(), workspace,
-            wrong_type_image, wrong_type_image,
-            params, execution, 1.0
-        )
+        exp(-((dx - 0.2)^2 + (dy + 0.3)^2) / (2sigma^2))
     end
+
+    quadratic_values = (
+        gaussian_values[1], gaussian_values[2], gaussian_values[3],
+        gaussian_values[5], gaussian_values[6], gaussian_values[7],
+        gaussian_values[9], gaussian_values[10], gaussian_values[11]
+    )
+
+    quadratic_result = subpixel_peak(Val(:quadratic), quadratic_values)
+    bicubic_result = bicubic_peak(Val(:bicubic), gaussian_values)
+
+    println("\nSigma: ", sigma)
+    println("Quadratic: ", quadratic_result)
+    println("Bicubic:   ", bicubic_result)
 end

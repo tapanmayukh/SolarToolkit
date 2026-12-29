@@ -1,4 +1,4 @@
-function quadratic_peak(correlation_values::NTuple{9, T}) where {T<:AbstractFloat}
+function subpixel_peak(::Val{:quadratic}, correlation_values::NTuple{9, T}) where {T<:AbstractFloat}
 
     center = correlation_values[5]
 
@@ -24,5 +24,4 @@ function quadratic_peak(correlation_values::NTuple{9, T}) where {T<:AbstractFloa
     end
 
     return offset_x, offset_y
-
 end

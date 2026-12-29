@@ -15,8 +15,7 @@ function local_correlation(
     y::Int,
     dx::Int,
     dy::Int;
-    boundary::Symbol = :truncate,
-    correlation::Symbol = :covariance
+    boundary::Symbol = :truncate
 ) where {T<:AbstractFloat}
 
     R = T
@@ -67,22 +66,12 @@ function local_correlation(
 
     covariance = sum12 - (sum1 * sum2) / weight_sum
 
-    if correlation == :covariance
-        return covariance / weight_sum
+    variance1 = sum1_squared - (sum1^2) / weight_sum
+    variance2 = sum2_squared - (sum2^2) / weight_sum
     
-    elseif correlation == :normalized
+    denominator = sqrt(max(zero(R), variance1) * max(zero(R), variance2))
 
-        variance1 = sum1_squared - (sum1^2) / weight_sum
-        variance2 = sum2_squared - (sum2^2) / weight_sum
-        
-        denominator = sqrt(max(zero(R), variance1) * max(zero(R), variance2))
+    denominator > 0 || return -R(Inf)
 
-        denominator > 0 || return -R(Inf)
-
-        return covariance / denominator
-    
-    else
-        throw(ArgumentError("Unsupported correlation mode: $correlation"))
-    end
-
+    return covariance / denominator
 end

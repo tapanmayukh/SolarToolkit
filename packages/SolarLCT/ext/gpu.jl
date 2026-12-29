@@ -23,7 +23,7 @@ end
 end
 
 
-@inline function quadratic_peak_gpu(correlation_values::NTuple{9, R}) where {R<:AbstractFloat}
+@inline function subpixel_peak_gpu(::Val{:quadratic}, correlation_values::NTuple{9, R}) where {R<:AbstractFloat}
 
     center = correlation_values[5]
 
